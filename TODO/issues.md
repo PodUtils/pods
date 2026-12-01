@@ -1,0 +1,12 @@
+# Issues
+
+Each GitHub issue of the record, with its kind and its entries. The State
+starts with the state of the issue in the record: `open`, `closed` or
+`deleted`; the sync workflow (`.github/workflows/issue-sync.yml`) makes
+GitHub agree. `TODO/github.txt` lists the numbers. `TODO/RULES.md`,
+section 4, gives the kinds and the rules.
+
+| Issue | Kind | Subject | State | Entries |
+| --- | --- | --- | --- | --- |
+| #1 | tracker | cfb asks: tracker for the 1 asks of cfb owned by pods (from podcrates#35) | open | T-003 |
+| #2 | report | Hermetic pods.lock lockfiles, offline airgapped pods bundle export/import, signed rollback-floor enforcement, atomic multi-tool upgrade rollback, and pods verify --json | open | T-004, T-005, T-006, T-007 |
