@@ -1,7 +1,8 @@
 #!/bin/sh
 # Isolated POSIX-only tests. Every network payload and daemon is a local fake.
+# shellcheck disable=SC2123 # PATH restrictions test absent tools.
 set -u
-KIT=$(CDPATH= cd -P "$(dirname "$0")" && pwd)
+KIT=$(CDPATH='' cd -P "$(dirname "$0")" && pwd)
 SCRIPT=${TAILBRIDGE_SCRIPT:-$KIT/../../scripts/tailbridge}
 T=${TMPDIR:-/tmp}/bridge-v2-tests-$$
 mkdir "$T" || exit 1

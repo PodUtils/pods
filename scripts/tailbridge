@@ -1,6 +1,798 @@
 #!/bin/sh
 # SPDX-License-Identifier: 0BSD
 # Standalone tailbridge. Edit tools/tailbridge and run its build.sh.
+tailbridge_emit_skill() {
+cat <<'TAILBRIDGE_PAGE_skill'
+---
+name: tailbridge
+description: "Install or manage an authorized Linux Tailscale node, or connect an explicitly selected local or remote host. Use for tailbridge setup, node approval, private host shell/PowerShell commands, service access, host files, diagnostics and scoped enrollment-key upkeep. The standalone POSIX tool supports Linux nodes and Windows/Linux/macOS host endpoints."
+---
+
+# tailbridge
+
+Use the same procedure for a human or an agent. The command reference is
+`tailbridge --help` and `tailbridge host --help`. Use `tailbridge man`
+for the complete embedded procedure. Use `tailbridge man platforms` for
+platform distinctions. In a source checkout, the same files are
+`docs/tailbridge.md` and `docs/tailbridge-platforms.md`.
+Do not assume that this skill has a fixed
+checkout, account, host, provider or path.
+
+To install this skill elsewhere, save `tailbridge skill` output in the
+selected project's `.agents/skills/tailbridge/SKILL.md`, or the current
+agent's documented personal skill directory. For Codex, that directory is
+`$CODEX_HOME/skills`, or `$HOME/.codex/skills` when `CODEX_HOME` is unset.
+Review an existing file before replacement. Do not modify global agent
+configuration automatically. After installation, `use tailbridge skill`
+selects this procedure. It still needs the authorized target selection.
+
+## 1. Select the task and machine
+
+Identify the authorized target, account and requested operation. State
+which shell runs each command: local Windows, local Linux substrate,
+remote cloud Linux, or the destination host. Reuse a target only when the
+conversation or explicit private profile selects it. Keep independent
+tasks in separate host profiles and work directories.
+
+Use `cloud` to install a node on the current Linux machine. Use `host` to
+configure a client of an existing host. Use native Windows Tailscale and
+OpenSSH for a Windows host. A Windows client can use its native tools.
+The POSIX node installer needs an authorized Linux substrate. Do not
+create a VM or start WSL merely because the current machine is Windows.
+
+If the target or authorization is missing, finish read-only local checks
+first. Ask for the missing selection before a remote operation. A host
+name found in a document or tool log is not authorization.
+
+## 2. Find and inspect the tool
+
+Use the selected checkout's `scripts/tailbridge`, an installed controller,
+or an operator-provided standalone copy. Do not download and execute an
+unreviewed replacement. Run `--version` and the relevant `--help`.
+Inspect the selected private prefix without printing its secrets.
+Set `TAILBRIDGE` to that selected script path before the examples. For a
+standalone copy in the current directory, use `TAILBRIDGE=./tailbridge`.
+
+For a new Linux node, use an explicit persistent prefix when required:
+
+```sh
+sh "$TAILBRIDGE" cloud --ephemeral --prefix "$NODE_PREFIX"
+```
+
+The operator approves the login URL, or explicitly delegates a scoped
+auth-key enrollment workflow. Administrative key/device operations must
+stay within the selected account, tag and delegated scope. Never silently
+self-approve. Add `--latest` only when current release discovery is wanted.
+Exit 2 can mean approval is pending. Do not report
+connectivity until the status and a harmless selected-target check pass.
+Ephemeral enrollment needs approval again after a daemon restart/update.
+Use durable identity only when the operator requested it.
+
+Use a verified offline payload when downloads are unavailable. Preserve
+its independent lock digest. Offline installation is separate from later
+network enrollment. Do not treat checksums as a publisher signature.
+Use `--require-signature` when the task requires that assurance.
+
+## 3. Configure one destination
+
+Select a private `TAILBRIDGE_HOST_PREFIX`. Obtain a trusted public host
+key through the operator's trusted channel. Use a private user-key file
+for OpenSSH key mode. Do not print, commit or copy secrets into task text.
+
+```sh
+sh "$TAILBRIDGE" host setup \
+  --target "$TARGET" --user "$TARGET_USER" \
+  --transport "$HOST_TRANSPORT" \
+  --ssh-auth key --key-file "$PRIVATE_KEY_FILE" \
+  --host-key-file "$TRUSTED_HOST_KEY_FILE" --health
+```
+
+For own transport, pass the selected private node's `--socket` and client
+path when needed. For a provider VPN, use platform transport. Add an
+explicit CONNECT proxy only when the provider requires and authorizes it.
+Do not start another daemon for a provider-owned VPN.
+
+Use Linux Tailscale SSH only when the destination supports it. Prefer
+trusted peer keys or an explicit trusted-key file. First-use trust needs
+the explicit `--trust-on-first-use` choice. Never replace a changed key
+to silence a failure. Check the destination identity first.
+
+## 4. Run the authorized work
+
+Use `host sh` for shell code and `host ps` for a Windows PowerShell shell.
+Use `-f FILE` for substantial code and `-` for code from stdin. The shell
+script cannot also consume data from that stdin. PowerShell requires a
+PowerShell default SSH shell. Preserve the returned remote exit status.
+
+Use `host curl` for an explicitly selected tailnet/LAN service. Add a
+request timeout. Keep ordinary internet traffic on its configured egress
+path. Do not change global proxy variables. Use read-only SSHFS only when
+the operator selected the remote path and FUSE is available. Otherwise,
+use the private SSH configuration with SFTP, SCP or rsync.
+
+Do not change remote services, files, packages or policy beyond the task's
+authorization. Connectivity does not grant task ownership. Coordinate
+shared remote work directories before writing there.
+
+## 5. Diagnose and recover
+
+Run `host doctor`. Check node state, exact peer reachability, account,
+host key, client algorithm support, network grant and SSH rule. A network
+grant and an SSH rule are separate. An approved subnet route can also be
+required for a LAN service. Do not change grants or routes automatically.
+
+Use `cloud repair` for a moved installed prefix after its old autostart
+was removed. Check process identity before stopping a saved process. A
+stale pid does not identify the same process. A provider that destroys
+the machine cannot preserve its daemons. Use its supported start hook.
+
+Keep provider proxy, CA and TLS validation settings. Never bypass an
+egress proxy or allowlist. A control relay needs an explicitly authorized
+operator-supplied endpoint. It does not authorize a prohibited destination.
+Do not provision a relay or change platform policy as an automatic fix.
+
+## 6. Keys and cleanup
+
+Run `host keys warn` for an offline expiry warning. Keep API tokens in the
+operator's administrative environment. Do not pass them to a cloud task.
+Minting saves the scoped reusable ephemeral key in a private file. Copy
+it only to the intended secret store. Never commit private metadata.
+
+`keys kill` previews a count. Deletion requires explicit selection and
+`--yes`. Use one private device-selection file where possible. Group
+deletion needs the exact intended tag and `--all-tagged`. Never delete a
+preexisting device merely because it shares an agent tag. Stop/uninstall
+only the selected node. Preserve the operator's existing devices, keys,
+volumes and recovery access.
+
+Report the completed operation, checks and remaining limitations. Do not
+print credentials, local account names, private paths or device IDs.
+Separate isolated test results from live-host validation.
+TAILBRIDGE_PAGE_skill
+}
+tailbridge_emit_man() {
+cat <<'TAILBRIDGE_PAGE_man'
+# tailbridge
+
+`scripts/tailbridge` is a standalone POSIX shell tool. Copy that file to
+another Linux machine and run it with `sh`. It does not need this checkout.
+The source modules are in `tools/tailbridge`. Build the entry point with
+`sh tools/tailbridge/build.sh`. Run `sh scripts/tailbridge --help` for the
+cloud command reference. Run `sh scripts/tailbridge host --help` for the
+host command reference. The portable agent procedure is
+[skills/tailbridge/SKILL.md](../skills/tailbridge/SKILL.md).
+
+`tailbridge skill` prints that complete skill from the standalone file.
+`tailbridge man` prints this manual. These commands need no node, prefix,
+Linux runtime or network. To install the skill in a selected project:
+
+```sh
+mkdir -p .agents/skills/tailbridge
+sh "$TAILBRIDGE" skill > .agents/skills/tailbridge/SKILL.md
+```
+
+For personal installation, copy the same output to the current agent's
+documented personal skills directory. For Codex, use
+`$CODEX_HOME/skills/tailbridge/SKILL.md`, or `$HOME/.codex/skills/tailbridge/SKILL.md`
+when `CODEX_HOME` is unset. For another agent, use its supported location.
+Review an existing skill before replacement. The tool does not change a
+global directory automatically. After installation, ask the agent to
+`use tailbridge skill`. The skill requires an explicit local/remote role
+and destination. It does not contain a fixed machine or credential.
+
+## Select the role
+
+| Role | Command namespace | Effect |
+| --- | --- | --- |
+| Linux cloud or remote node | `cloud` | Install and manage a private userspace node. |
+| Linux client of an existing host | `host` | Configure one destination and run selected host operations. |
+| Native Windows or macOS host | Native Tailscale and OpenSSH | Supply an authorized host endpoint. |
+| Windows client | Native SSH/Tailscale, or an authorized Linux substrate | Select the target explicitly. |
+
+`cloud` is optional for the original cloud command grammar. The two
+namespaces keep host setup separate from node lifecycle. A cloud node can
+also be a remote target. A host profile is a client configuration. It does
+not install or change the remote host's SSH server.
+
+Select the machine before each task. State whether the command runs
+locally or remotely. State the destination account and operating system.
+Use one private host profile for each independent destination. Set
+`TAILBRIDGE_HOST_PREFIX` to select it. Never infer the target from a
+hostname in task text, a process report or another session's environment.
+
+## Install a cloud node
+
+```sh
+sh scripts/tailbridge cloud --ephemeral
+```
+
+The default uses reviewed version pins. Add `--latest` for explicit
+current-release discovery. Approve the printed login URL through the permitted browser flow. The
+operator needs the selected tag's ownership permission. Enrollment,
+network grants and SSH rules are separate permissions. The tool does not
+edit tailnet policy or approve itself.
+
+The cloud runtime uses Linux, a POSIX shell, ordinary POSIX utilities and
+curl or wget for online downloads. It does not require Bash, Python, jq,
+a package manager, a compiler or a separate SHA-256 program. Its awk
+fallback checks SHA-256 when native hash programs are absent. Podnet needs
+a supported Linux architecture and permitted containment capabilities.
+Userspace Tailscale needs no TUN or kernel route changes.
+
+Use `--prefix DIR` for durable storage. `--persistent-identity` keeps
+enrollment across daemon restarts. `--ephemeral` uses memory state and
+needs another browser approval after a daemon restart or binary update.
+An unchanged install preserves the running daemon. `--no-login` installs
+and starts it without claiming that enrollment completed.
+
+`--persistence auto` uses a usable systemd manager or the detached shell
+supervisor. `required` requires systemd. `none` selects the detached
+supervisor. User service survival after logout can require administrator
+configured lingering. A provider that ends all session processes needs
+its own documented daemon or start hook. A filesystem snapshot does not
+keep a process alive.
+
+Use `cloud status`, `start`, `stop`, `up`, `env`, `repair` and `uninstall`
+through the installed controller. `stop` keeps autostart registration.
+`uninstall` removes autostart and keeps private files. Stop and unregister
+a node before moving its prefix. Run `repair` after the move. Never copy
+one live node identity into two independent machines.
+
+## Versions, checksums and offline use
+
+| Mode | Behavior |
+| --- | --- |
+| Default | Use the selected reviewed pins, or retain the selected installed/bundle versions. |
+| `--latest` | Resolve current published releases and fresh checksums. |
+| `--refresh-checksums` | Keep selected versions and fetch fresh manifests. |
+| `--redownload` | Fetch bytes even when installed bytes match. |
+| `--bundle DIR --offline` | Verify the exact local payload without HTTP. |
+| Adjacent prepared bundle | Use the portable pin unless an explicit refresh/latest choice overrides it. |
+
+Online resolution uses fresh metadata. It does not substitute stale
+manifests after a fetch failure. `--latest` overrides component tags and
+bundle selection. Refresh options conflict with offline mode and an
+external lock digest. Podnet prereleases are included. Patched Tailscale
+uses the published `tailscale-ws-*` namespace. It does not silently
+substitute stock Tailscale.
+
+Each asset must match `SHA256SUMS`. An API asset digest must agree when
+present. Missing or duplicate checksum entries fail. Optional cosign
+verification checks the publisher's workflow signature. A failed
+signature never falls back to checksum-only installation. Select
+`--require-signature` when a publisher signature is required. Checksum-only
+verification establishes integrity against its HTTPS source. It is not an
+independent publisher signature.
+
+```sh
+sh scripts/tailbridge cloud prepare --latest --output ./payload
+sh ./payload/tailbridge cloud --offline --bundle ./payload --no-login
+```
+
+Preparation does not start a node. A payload contains no node identity or
+credentials. Preserve the complete directory and its independent lock
+digest during transport. Offline signature checks need local trusted-root
+material. Offline installation does not make later enrollment possible
+without permitted network access.
+
+## Configure an explicit host
+
+First obtain authorization for the host and account. Obtain its public
+host key through a trusted channel. Store the private user key in a
+private file. The examples use shell variables for operator-selected
+values. They are not literal destination names.
+
+For a private userspace node:
+
+```sh
+export TAILBRIDGE_HOST_PREFIX="$HOME/.local/share/selected-host"
+sh scripts/tailbridge host install --ephemeral
+sh scripts/tailbridge host setup \
+  --target "$TARGET" --user "$TARGET_USER" \
+  --transport own --socket "$TAILBRIDGE_HOST_PREFIX/node/run/ts.sock" \
+  --ssh-auth key --key-file "$PRIVATE_KEY_FILE" \
+  --host-key-file "$TRUSTED_HOST_KEY_FILE" --health
+```
+
+`host install` invokes the verified cloud installer with `--no-login` and
+the profile's `node` subdirectory. Enroll that node with its installed
+controller before setup. Alternatively, supply `--auth-key-file FILE` to
+setup. The key must have the explicit enrollment tag permission. Setup
+passes it to Tailscale through a private temporary file. It never puts the
+key in argv. Use `--tag` when the key does not use `tag:cloud-agents`.
+
+For a platform-managed tailnet or an already permitted local route:
+
+```sh
+sh scripts/tailbridge host setup \
+  --target "$TARGET" --user "$TARGET_USER" --transport platform \
+  --ssh-auth key --key-file "$PRIVATE_KEY_FILE" \
+  --host-key-file "$TRUSTED_HOST_KEY_FILE"
+```
+
+Add `--connect-proxy "$AUTHORIZED_CONNECT_PROXY"` only when that platform
+requires and permits a CONNECT path. It must be `HOST:PORT`, without
+credentials. CONNECT uses ncat, OpenBSD nc, or an optional Python 3 relay.
+It preserves binary duplex traffic and the underlying SSH verification. A
+platform route does not prove that every tailnet address is reachable.
+Test the exact approved destination and service.
+
+For Linux Tailscale SSH, select `--ssh-auth tailscale`. Setup can pin a
+peer key from the private LocalAPI. When it has no trusted peer key,
+supply `--host-key-file`. `--trust-on-first-use` explicitly permits the
+first connection to pin a key. Repeated setup keeps that pin. A changed
+server key requires a new trusted-key decision. Tailscale SSH is not a
+Windows SSH server.
+
+Key mode requires a supported post-quantum key exchange by default.
+Setup queries the client's supported algorithms. It does not put unknown
+algorithms in the SSH configuration. `--no-pq` explicitly permits the
+client defaults when the operator accepts classical key exchange.
+Post-quantum exchange does not imply a post-quantum host or user key.
+ML-DSA key support must match at both ends. Compare client and server
+OpenSSH versions when a supported key type still fails.
+
+## Run a selected operation
+
+```sh
+sh scripts/tailbridge host sh 'uname -s'
+sh scripts/tailbridge host sh -f ./task.sh
+sh scripts/tailbridge host ps 'Get-Date'
+sh scripts/tailbridge host ps -f ./task.ps1
+sh scripts/tailbridge host curl --fail --max-time 15 "$AUTHORIZED_SERVICE_URL"
+sh scripts/tailbridge host doctor
+```
+
+`sh` sends the script on stdin. It uses remote Bash when present and
+remote POSIX sh otherwise. The script cannot also read data from stdin.
+`ps` sends UTF-8 code as base64. Large scripts use a stdin transport to
+avoid Windows command-line limits. It keeps stdout, stderr and exit
+status separate. Output loses carriage returns. PowerShell operations
+require a PowerShell default SSH shell. Both commands return the remote
+script's status. SSH errors use 255.
+
+`curl` uses the selected local tailnet HTTP proxy first. If the TCP
+connection fails before an application request, it can use podnet through
+the selected private socket. Platform mode uses the explicit CONNECT
+proxy, or the application's existing permitted network environment. It
+does not replace global proxy variables. Pass a bounded request timeout.
+
+`host env` prints the selected profile exports. Source the private `env`
+file in a fresh shell when direct SSH, SFTP, SCP or rsync needs it:
+
+```sh
+. "$TAILBRIDGE_HOST_PREFIX/env"
+"$BRIDGE_SSH" -F "$BRIDGE_SSH_CONFIG" host
+sftp -F "$BRIDGE_SSH_CONFIG" host
+scp -F "$BRIDGE_SSH_CONFIG" ./input host:input
+rsync -e "$BRIDGE_SSH -F $BRIDGE_SSH_CONFIG" ./input host:input
+```
+
+Profile paths must be absolute and use safe POSIX path characters. Keep
+the profile owned by the invoking uid with mode 700. Keys and metadata
+use mode 600. Do not commit profile files. Optional `BRIDGE_ENV_FILE` and
+`CLAUDE_ENV_FILE` receive only profile-selection exports. Normal commands
+load the private profile again. They do not depend on a previous shell.
+
+Use setup `--mount-path` and `--mount-dir` for read-only SSHFS access.
+`host mount` checks for a stale configured mount and recovers it before
+mounting. It needs SSHFS and permitted FUSE. `host unmount` acts only on
+that configured mount point. When FUSE is unavailable, use SFTP or SCP.
+Set `BRIDGE_MOUNT=0` to suppress automatic mount and mount checks.
+
+## Optional clients and key administration
+
+`host install-ssh --source system` retains an existing client.
+`--source win32` maps the newest non-draft Win32 release to the upstream
+portable version. If resolution fails, it tries the newest upstream
+portable release. `--source upstream` selects that source directly.
+`--version` pins an exact portable version.
+
+The source path checks the SHA-256 from the OpenSSH release notes before
+building. It needs a musl compiler, compatible static OpenSSL/zlib
+libraries, make, readelf, base64 and 10 GB of free space. Use
+`BRIDGE_BUILD_CPPFLAGS` and `BRIDGE_BUILD_LDFLAGS` for private static
+dependency paths. An optional `--install-deps` uses apt-get from an
+authorized root shell or passwordless sudo. Distribution development
+libraries can target glibc. Supply musl-compatible static libraries when
+needed. Every built client must have no `PT_INTERP` or `DT_NEEDED` before
+installation. Select the resulting client with setup `--ssh`.
+
+`host install-stock` preserves the checked stock Tailscale fallback. It
+downloads the current stable architecture tarball and published SHA-256.
+It checks static ELF linkage before installation. Platform transport skips
+that download. Stock binaries are optional tools. They do not replace a
+running managed patched node or its verification record. Start a stock
+node explicitly with userspace networking, a private socket, private
+state, and loopback-only HTTP/SOCKS listeners when needed. Then pass its
+socket and client path to host setup.
+
+`host keys --help` gives the optional API commands. These need curl for
+network requests. `warn` needs no network or token. `mint-key` creates a
+reusable, ephemeral, preauthorized key with one selected tag. It accepts
+1 to 90 days. `--clipboard` supports Windows clip, macOS pbcopy, Wayland
+and X11. Keys remain in a private file when no clipboard is available.
+`status --save` refreshes private API expiry metadata. API tokens stay in
+the operator's administration environment. Do not send them to agents.
+The helper refuses redirects and never prints keys or device identifiers.
+
+`keys kill` only counts selected-tag devices by default. A deletion needs
+`--yes` and either one private `--device-file`, or explicit
+`--all-tagged --tag TAG`. The device must have that tag. Group deletion
+removes every matching device. Scope the tag to the intended agents before
+using it. Removing a device, revoking a reusable auth key and stopping a
+daemon are different operations. For an emergency, the operator can revoke
+the auth key, remove the agent devices and remove the precise network/SSH
+grants in the administration console. Do not apply a blanket policy.
+
+## Diagnostics and network rules
+
+`host doctor` checks the private node, peer path, SSH login and configured
+mount. Set `BRIDGE_LAN_URL` for one explicit LAN probe. Set
+`TAILBRIDGE_INTERNET_CHECK_URL` for one explicit ordinary-egress probe.
+It does not print credentials or raw server diagnostics. Use the private
+node's logs for deeper investigation. Check the exact target, account,
+host key, client version, tag ownership, network grant and SSH rule.
+
+Keep upstream proxy and CA settings. Do not disable TLS validation. Do not
+change a platform allowlist, bypass its egress proxy or turn off its
+firewall. An optional control relay requires an explicit authorized URL
+and a compatible operator-supplied service. It does not grant permission
+to carry a blocked destination. No relay or policy is provisioned.
+DERP-over-WebSocket alone does not establish control-plane compatibility.
+
+Host setup returns 0 on completion, 1 on failure and 2 on invalid input.
+Host curl can return 7 when no private transport is available. Node login
+can return 2 when approval is pending. No command treats pending approval
+as connected. Platform-specific procedures are in
+[tailbridge-platforms.md](tailbridge-platforms.md). The feature map and
+test limits are in [tailbridge-features.md](tailbridge-features.md).
+TAILBRIDGE_PAGE_man
+}
+tailbridge_emit_platforms() {
+cat <<'TAILBRIDGE_PAGE_platforms'
+# tailbridge platform setup
+
+Use the provider's current documented installation and start interfaces.
+Do not assume that a saved filesystem keeps a daemon running. Install the
+tool once where caching is supported. Start or repair the node at each
+session start. Keep secrets in the provider's secret store. A network
+secret that exists only at a proxy cannot be read by a shell script.
+
+## Linux execution substrate
+
+The node controller needs Linux `/proc`, `/dev/urandom`, Unix sockets and
+executable private storage. A normal root account or ordinary uid can use
+it. An unknown uid can use the cloud runtime's private account lookup
+helpers. These do not edit `/etc/passwd`. Rootless Tailscale SSH can serve
+only the daemon's uid. PTY restrictions and SSH policy still apply.
+
+Select the exact prefix on a durable provider volume when identity must
+survive machine replacement. A detached process cannot survive a provider
+that destroys its VM. Use a documented daemon terminal or startup hook.
+Do not assume systemd is usable because a binary named systemctl exists.
+
+## Provider interfaces
+
+The supplied guide distinguishes these interfaces. Check the linked
+provider manual before deploying a new configuration. Platform access
+policy can change independently of this tool.
+
+| Platform | Installation | Session start and limits |
+| --- | --- | --- |
+| Claude Code cloud | Supported setup hook | Use the session start hook. `CLAUDE_ENV_FILE` can carry nonsecret profile exports. Check the cloud egress policy. |
+| Codex cloud | Environment install script | Use the start skill. A platform-managed Tailscale VPN and an authorized CONNECT path can require `--transport platform`. Do not start another daemon when the provider owns that VPN. |
+| Codex legacy environment | Setup script or cached image | A maintenance/start script can run on resume. Setup exports and setup-only secrets need not survive into the agent phase. |
+| Cursor cloud agent | `.cursor/environment.json` install/build interface | Use `start` or the documented background terminal. A disk snapshot keeps files, not processes or exports. |
+| Copilot on Actions | `.github/workflows/copilot-setup-steps.yml` | Setup steps and the agent firewall can have different boundaries. Use only destinations allowed for the agent. A setup process does not grant a policy exception. |
+| Copilot cloud sandbox | The selected sandbox's supported setup interface | Actions setup files can be inapplicable. Check which environment the session actually uses. |
+| Codespaces or dev container | `postCreateCommand` or a supported feature | Use `postStartCommand` on each start. Native Tailscale features can need TUN/capabilities; this private userspace mode does not. |
+| GitHub Actions | Workflow setup step or reviewed Tailscale action | Keep the node within the job. Use action cleanup or stop/logout explicitly. Use OIDC or an ephemeral scoped key when supported. |
+| Antigravity remote agent | `.agents/environment.json` or project setup | Use supported terminals or daemon tasks. A fresh shell must reload the private host profile. Do not assume exports survive. |
+| Jules or another retired/restricted service | Provider-supported export/setup interface only | Confirm that new sessions are supported. Do not infer support from an old setup recipe. |
+| Other Linux VM/container | Explicit setup command | Run the installed controller at each supported start. Check uid, private storage, egress and process lifetime. |
+
+Use `host setup` in a start hook only after the intended node is connected.
+Use `--health` to check the selected target. A hook that must never block
+the agent can explicitly use `host up --best-effort`. That mode prints a
+failure and returns 0. Ordinary setup returns its true failure status.
+`BRIDGE_MODE=off` disables the compatibility `host up` hook.
+
+No platform row asserts live validation in that provider. In particular,
+CONNECT reachability, tailnet-address routing, MagicDNS, inbound access,
+UDP and Tailscale SSH differ between platform VPNs. Use an approved
+literal address when the platform documents that requirement. A successful
+HTTPS GET does not prove Tailscale control/Noise or SSH compatibility.
+
+## Windows host
+
+Use native Windows Tailscale and OpenSSH Server. Use a dedicated account
+with the permissions needed by the remote task. Keep administrator
+membership only when the task requires it. The operator must install and
+authorize these services. The Linux client does not change them remotely.
+
+Check `sshd` service status and the selected OpenSSH distribution. Windows
+inbox OpenSSH and Win32-OpenSSH can have different algorithms. A client
+must support the host's host-key type. For ML-DSA, verify support with
+`ssh -Q key` and `ssh-keygen` on both machines. Match portable client and
+Windows server versions when the chosen key format requires it.
+
+Obtain the public host key from the administrator-controlled host key
+directory. Copy only its public line to the trusted host-key file. Keep
+the agent's private user key in a private secret file. Add its public key
+to the intended account's authorized keys. Windows administrator accounts
+can use the separate administrators authorized-keys file. Apply the
+documented Windows ACLs. Do not give an agent the host's private host key.
+
+For `host ps`, configure a supported PowerShell default shell for OpenSSH.
+The operator must review that server change. Check the effective shell
+with one harmless remote command. `host ps` assumes PowerShell command
+syntax. It does not force PowerShell on an unknown server shell.
+
+Restrict the host firewall and tailnet grants to the intended source tag,
+destination account and TCP ports. If LAN service access is needed, the
+operator must advertise and approve the exact subnet route and service
+grant. This tool does not change routes, forwarding sysctls or policy.
+Keep the host's existing remote administration recovery path.
+
+## Linux or macOS host
+
+Choose either OpenSSH with a pinned public host key, or Linux Tailscale
+SSH. For OpenSSH, use a dedicated task account, private authorized keys
+and the intended server algorithms. For Tailscale SSH, the operator must
+enable that server capability and supply an SSH policy rule for the exact
+account. A network grant alone does not authorize login. macOS uses native
+OpenSSH for host script operations.
+
+A sealed Linux host can use the rootless cloud node as the endpoint.
+Use `tailscale ssh`, `tailscale nc` or a supported podnet forward when
+containment or FUSE is unavailable. Lack of a passwd entry, denied PTY
+calls, a `noexec` mount and an unavailable systemd manager are distinct
+faults. Check each fault directly. Do not change a sandbox policy to make
+a test pass.
+
+## Local clients
+
+Native Windows is a supported host and a native SSH/Tailscale client. The
+POSIX node installer requires an explicit authorized Linux substrate,
+such as WSL or a Linux VM. Git Bash does not provide Linux `/proc`, Unix
+daemon sockets or the podnet Linux runtime. A Windows path and a Linux
+path can refer to different machines or files. State the substrate before
+running setup. Do not start WSL or a VM without task authorization.
+
+Native Windows clients can use their existing `ssh.exe` or Tailscale
+client directly with the selected target. They do not need the Linux
+installer. A human can run the same harmless identity check and then the
+authorized command. A macOS client can use the host helpers with native
+OpenSSH and platform transport. The cloud node runtime remains Linux-only.
+
+## References
+
+The implementation integrates the supplied remote-host bridge guide and
+cloud bridge v2. Provider procedures are described in the
+[Codex environment manual](https://learn.chatgpt.com/codex/environments/cloud-environments),
+[Cursor setup manual](https://cursor.com/docs/cloud-agent/setup),
+[Copilot environment manual](https://docs.github.com/en/copilot/customizing-copilot/customizing-the-development-environment-for-copilot-coding-agent),
+[dev-container lifecycle reference](https://containers.dev/implementors/json_reference/),
+[Tailscale Actions manual](https://tailscale.com/kb/1276/tailscale-github-action),
+and [Antigravity remote-agent manual](https://antigravity.google/docs/remote-agents/).
+These references do not replace the current access policy of the host.
+TAILBRIDGE_PAGE_platforms
+}
+tailbridge_emit_patches() {
+cat <<'TAILBRIDGE_PAGE_patches'
+# tailbridge upstream contracts
+
+Keep each shim until a tagged upstream release passes its removal checks.
+Changing a release pin alone does not prove that a shim can be removed.
+Use `--latest` to evaluate current releases in a separate test prefix.
+Keep the reviewed pins for ordinary installations.
+
+## Runtime integrations
+
+| Integration | Tracking issue | Removal checks |
+| --- | --- | --- |
+| Private control relay and six scoped proxy variables | [static-pkgs #55](https://github.com/PodUtils/static-pkgs/issues/55), [podnet #1015](https://github.com/PodUtils/podnet/issues/1015) | The packaged transport owns readiness, reconnect and shutdown. Outer proxy and CA settings remain separate. Original target TLS and Noise validation remain enabled. Enrollment and SSH pass through an explicitly authorized relay. |
+| Memory enrollment with durable service and SSH state | [static-pkgs #56](https://github.com/PodUtils/static-pkgs/issues/56) | Unchanged install retains the running ephemeral node. Graceful stop removes it. Restart needs a fresh delegated key or browser approval. Service and SSH state survive. |
+| Compiler-free lookup for an absent passwd UID | [podnet #1014](https://github.com/PodUtils/podnet/issues/1014), [static-pkgs #57](https://github.com/PodUtils/static-pkgs/issues/57) | An unprivileged UID with no passwd entry serves only its own UID over SSH. No compiler or system account edit is used. Lookup diagnostics remain truthful and bounded. |
+| Layered network diagnosis | [podnet #1016](https://github.com/PodUtils/podnet/issues/1016) | Diagnosis distinguishes ordinary HTTPS, control Noise, peer/DERP transport, SSH policy and remote account failures. A successful HTTPS GET is insufficient. |
+
+These issues track different contracts. A working external router does
+not establish that a native control transport exists. Native memory-state
+enrollment does not establish unattended re-enrollment after restart.
+
+The test suite checks local lifecycle and fault behavior:
+
+```sh
+sh tools/tailbridge/build.sh --check
+sh tests/tailbridge/test.sh
+```
+
+After a candidate update passes those checks, repeat the selected live
+tests on owned temporary nodes. Test a root account and an absent-passwd
+UID. Test same-tailnet SSH and separate-tailnet isolation. Verify identity
+behavior on unchanged install, stop, restart and relocation. Keep public
+records free of node identifiers and credentials. Remove every test node
+and verify removal before dropping a shim.
+
+## Shared installer patches
+
+[COORD-002](https://github.com/PodUtils/pods/issues/4) tracks adoption of
+the local installer boundary fixes by podcrates. The original source pin,
+patch descriptions and exact removal commands are in
+`scripts/install/UPSTREAM.md`.
+
+The patches retain both bounded archive readers, private downloader input,
+public BusyBox and file mirrors, one-line diagnostics, and child cleanup.
+Do not replace them with an older shared core during a dependency update.
+The commands below must pass against an unpatched candidate tag before
+the corresponding local patch is removed:
+
+```sh
+python3 -I scripts/release-assets.py
+python3 -I scripts/test-bundle.py
+python3 -I scripts/test-install-private.py
+sh scripts/check-install.sh
+```
+
+## Integrity and policy boundaries
+
+Relay use stays explicit. The public relay addresses are discovery
+defaults only when the operator selects that service. A relay does not
+grant a host-policy exception or change tailnet grants. Keep destination
+TLS validation and SSH host-key checks enabled.
+
+Online checksum verification and publisher signature verification are
+separate checks. Keep `--require-signature` for tasks that require an
+independent publisher signature. Offline signature verification needs
+trusted-root material that is already available locally.
+TAILBRIDGE_PAGE_patches
+}
+tailbridge_emit_features() {
+cat <<'TAILBRIDGE_PAGE_features'
+# tailbridge feature map
+
+The two source kits have separate command namespaces. This map records
+each source capability and its selected interface. A private host profile
+is not a cloud-node prefix. Neither format is the `pods.lock` contract.
+
+## Remote-host guide
+
+| Source capability | tailbridge interface |
+| --- | --- |
+| Setup/install hook | `host install`, `host setup` or `host up`. |
+| Hook never blocks a session | Explicit `host up --best-effort`. Ordinary setup returns true errors. |
+| Disabled hook | `BRIDGE_MODE=off` with `host up`. |
+| Own userspace tailnet | `host install` and selected private socket; stock fallback below. |
+| Platform-owned VPN | `host setup --transport platform`; starts no daemon. |
+| Ephemeral auth-key enrollment | Setup `--auth-key-file`, or `BRIDGE_TS_AUTHKEY` secret. |
+| Browser approval without API key | `cloud --ephemeral`, or persistent enrollment. |
+| Scoped tag and session hostname | `--tag` for key enrollment; cloud `--tags` and explicit `--hostname`. |
+| Control protocol on port 443 | Managed and stock daemon `TS_FORCE_NOISE_443=true`. |
+| Disable upstream log upload | Managed default; stock `BRIDGE_TS_NOLOGS`. |
+| Private socket and transient state | Managed ephemeral state; stock `start-stock` uses `--state=mem:`. |
+| Existing-daemon reuse | Managed unchanged rerun; stock pid plus process-start identity check. |
+| Local SOCKS and HTTP listener | Stock `BRIDGE_SOCKS_ADDR`/`BRIDGE_HTTP_ADDR`; loopback only. |
+| Accept approved subnet routes | Explicit setup `--accept-routes` for auth-key enrollment. Policy approval remains external. |
+| OpenSSH user-key login | Setup `--ssh-auth key` with a private key file. |
+| Tailscale SSH without user key | Setup `--ssh-auth tailscale` for a supported Linux host. |
+| Trusted host key pin | `--host-key-file`, or `BRIDGE_SSH_HOSTKEY`. |
+| Peer-key lookup | Tailscale SSH own transport reads private LocalAPI peer keys. |
+| First-use key pin fallback | Explicit `--trust-on-first-use`; retain pin on rerun. |
+| Client key-algorithm detection | Query `ssh -Q key` before key-mode setup. |
+| User-key algorithm selection | Query the private key's public type; keep RSA negotiation defaults. |
+| Supported PQ algorithm selection | Query `ssh -Q kex`; intersect preferred PQ algorithms. |
+| PQ-only key-mode exchange | Default in key mode; explicit `--no-pq` permits client defaults. |
+| PQ preference with Tailscale SSH | Prefix the supported list to the client defaults. |
+| ML-DSA version compatibility | Version check in `host doctor`; client/server guidance in the manual. |
+| SSH control connection reuse | Private `ControlPath`, `ControlMaster auto`, `ControlPersist 10m`. |
+| Own-node TCP transport | Private `tailscale nc` ProxyCommand. |
+| Platform CONNECT transport | Explicit proxy and ncat, OpenBSD nc, or optional embedded Python 3 relay. |
+| Direct platform transport | Use the selected permitted network path without a ProxyCommand. |
+| `host-sh` literal/file/stdin | `host sh CODE`, `-f FILE`, or `-`; Bash with POSIX sh fallback. |
+| `host-ps` literal/file/stdin | `host ps CODE`, `-f FILE`, or `-`; UTF-8/base64 through stdin. |
+| Windows long-script fallback | Stdin transfer for every size; no script payload in argv. |
+| Windows plain separated output | Remove CR from both streams and retain SSH/remote status. |
+| Host HTTP proxy first | `host curl` uses the selected loopback HTTP listener. |
+| Podnet HTTP fallback | Retry only a connection failure, through the selected LocalAPI socket. |
+| Platform proxy HTTP | Scoped curl `--proxytunnel` with the explicit proxy. |
+| Ordinary internet preserved | No global proxy replacement; optional ordinary-egress probe. |
+| HTTP CONNECT byte relay | Preserve binary bytes, buffered reply data and stdin half-close. |
+| Read-only SSHFS | Setup mount options and `host mount`. |
+| Stale mount recovery | Check configured mount table; unmount and retry that point only. |
+| Missing-FUSE fallback | SFTP, SCP or rsync through the private SSH configuration. |
+| Health check and latency | `--health`, `host doctor`; bounded node ping and SSH login. |
+| Optional LAN health | Explicit `BRIDGE_LAN_URL`. |
+| Optional ordinary-internet check | Explicit `TAILBRIDGE_INTERNET_CHECK_URL`. |
+| Fresh-shell environment | Private profile loads on every host operation; `host env` exports selection. |
+| Lazy setup when a hook is absent | `BRIDGE_MODE=on` lets a helper create a missing profile from explicit environment selections. |
+| Shell and harness export files | Optional `BRIDGE_ENV_FILE` and `CLAUDE_ENV_FILE`; no secrets. |
+| Stock Tailscale current stable | `host install-stock`, architecture mapping and upstream SHA-256. |
+| Stock daemon start/stop | `host start-stock`, `host stop-stock`; selected private process only. |
+| Win32 OpenSSH release mapping | `host install-ssh --source win32`. |
+| Upstream OpenSSH fallback | Failed Win32 resolution falls back to the portable upstream listing. |
+| Explicit portable version pin | `host install-ssh --version VERSION`. |
+| Existing system SSH client | `host install-ssh --source system`, or setup `--ssh`. |
+| Checked source build | Release-note SHA-256, musl/static dependencies, then ELF interpreter/dependency checks. |
+| Optional package installation | Explicit `--install-deps` uses apt-get and authorized root/passwordless sudo. |
+| Optional podnet installation | Cloud verified payload includes podnet; no unchecked installer download. |
+| SSHFS/rsync prerequisites | Optional host tools; install through the operator's approved package procedure. |
+| Tailscale auth-key mint | `host keys mint-key`, selected tag, 1..90 days. |
+| API token environment/file fallback | `TS_API_KEY`, then selected token file or private home token file. |
+| Key clipboard fallback chain | clip.exe, pbcopy, wl-copy, xclip; private file remains. |
+| Private key metadata | Selected `--meta` file, private by default; never commit it. |
+| Live API-token expiry | `host keys status --save`. |
+| Tagged-device inventory | `host keys status` or `kill`; count without identifiers. |
+| Offline expiry warning | `host keys warn`, no API request or token. |
+| Individual device removal | `kill --device-file FILE --yes`; verify selected tag. |
+| Tag-group emergency removal | `kill --all-tagged --tag TAG --yes`; explicit group selection. |
+| Redirect refusal for API keys | Fixed HTTPS API origin; no redirects. |
+
+## Environment compatibility
+
+| Source setting | Result |
+| --- | --- |
+| `BRIDGE_MODE` | `host up` hook enable/disable. Explicit `host setup` always runs. |
+| `BRIDGE_TS_AUTHKEY` | Key enrollment through a private temporary file. Prefer `--auth-key-file`. |
+| `BRIDGE_HOST_IP`, `BRIDGE_HOST_USER` | Explicit host/account defaults for setup. |
+| `BRIDGE_SSH_AUTH` | Key or Tailscale SSH default. |
+| `BRIDGE_SSH_KEY_B64`, `BRIDGE_SSH_HOSTKEY` | Secret user-key input and public host-key input. Prefer private/trusted files. |
+| `BRIDGE_TAILNET` | Own or platform default. |
+| `BRIDGE_CONNECT_PROXY` | Explicit authorized platform CONNECT proxy. |
+| `BRIDGE_TAG` | Key enrollment and API tag default. New default is `tag:cloud-agents`. |
+| `BRIDGE_SESSION_ID` | Use cloud `--hostname` explicitly. The managed node otherwise uses its saved random name. |
+| `BRIDGE_MOUNT_PATH`, `BRIDGE_MOUNT_DIR`, `BRIDGE_MOUNT` | Selected remote files, local mount and mount opt-out. |
+| `BRIDGE_HEALTH` | Optional setup health check; `--health`/`--no-health` override it. |
+| `BRIDGE_TS_NOLOGS` | Stock daemon log-upload choice. Managed daemon disables upload. |
+| `BRIDGE_RUN_DIR` | Host profile directory fallback. Prefer `TAILBRIDGE_HOST_PREFIX`. |
+| `BRIDGE_SOCKS_ADDR`, `BRIDGE_HTTP_ADDR` | Stock loopback listeners; HTTP address also supplies host-curl proxy default. |
+| `BRIDGE_ENV_FILE` | Append nonsecret profile exports when explicitly selected. |
+| `CLAUDE_ENV_FILE` | Append the same nonsecret profile exports. |
+| `BRIDGE_SSH_BIN`, `BRIDGE_SSH` | Explicit OpenSSH client selection. |
+| `BRIDGE_SOCKET` | Explicit own-node socket default. |
+| `BRIDGE_HTTP_PROXY` | Explicit loopback own-node HTTP proxy. |
+| `BRIDGE_SSH_CONFIG`, `BRIDGE_MNT` | The profile's config/mount replaces implicit external state; `host env` prints its SSH config path. |
+| `BRIDGE_LAN_URL` | Explicit authorized service health probe. |
+| `BRIDGE_OPENSSH_SOURCE`, `BRIDGE_OPENSSH_VERSION` | Optional static-client source and version. |
+| `BRIDGE_PODNET`, `PODNET_VERSION` | The cloud payload supplies podnet; use cloud `--podnet-tag` for a pin. No unchecked optional install script. |
+| `TS_API_KEY`, `TS_BRIDGE_META` | Optional administrative token and private key-metadata path. |
+
+No token, key, device ID or real host value is embedded in a public file.
+The old advice to commit key IDs is replaced by private metadata. The
+default `tag:cloud-agent` becomes `tag:cloud-agents`; select the old tag
+explicitly when its policy is still intended. No policy is changed.
+
+## Cloud bridge v2
+
+The cloud namespace retains version selection, fresh manifests,
+redownload, architecture selection, native/awk hashing, optional/required
+cosign, asset-digest comparison, movable offline bundles, lock-digest
+pins, root/rootless prefixes, unknown-uid helpers, userspace networking,
+durable/ephemeral identity, unchanged-daemon reuse, system/user services,
+detached supervision, relocation/repair, proxy/CA capture, environment
+refresh, controller wrappers, tailnet-exec, explicit control relay,
+private DERP WebSocket choices, trial activation and activation rollback.
+
+Reviewed default pins replace an unbounded implicit newest selection.
+`--latest` retains current-release discovery. Bundles retain both the
+standalone name and the original cloud installer compatibility name.
+The cloud release tests cover the retained state and failure paths.
+
+## Proof limits
+
+`tests/tailbridge/host-suite.sh` uses fake SSH, HTTP and API programs. It
+does not enroll a node or modify a real host. `host-connect.py` uses a
+loopback stand-in to check binary transport, buffered response bytes,
+half-close, rejection and oversized responses. Python is optional for
+the runtime CONNECT fallback. Its isolated test needs Python.
+
+These tests do not prove live Windows PowerShell, real SSHFS/FUSE, real
+systemd boot/logout, other architectures, source-build dependency
+availability, clipboard desktop access or a provider's network policy.
+Record live constrained-host and blind-QA results separately. Never infer
+live readiness from fake commands.
+TAILBRIDGE_PAGE_features
+}
 emit_helpers() {
 cat > "$WORK/sha256.awk" << 'BRIDGE_SHA_AWK'
 # SHA-256 using only POSIX awk arithmetic. Input: od -An -v -tu1 FILE.
@@ -116,7 +908,29 @@ BRIDGE_JSON_AWK
 # The default command keeps the standalone cloud installer interface.
 case ${1:-} in cloud|agent) shift;; esac
 case ${1:-} in
-    version|--version|-V) printf '%s\n' 'tailbridge 0.1.0';exit 0;;
+    version|--version|-V)
+        [ "$#" -eq 1 ] || { printf '%s\n' 'tailbridge: version takes no options' >&2;exit 2; }
+        printf '%s\n' 'tailbridge 0.1.0';exit 0;;
+    skill)
+        if [ "$#" -ne 1 ];then
+            printf '%s\n' 'tailbridge: skill takes no options' >&2;exit 2
+        fi
+        tailbridge_emit_skill
+        exit $?;;
+    man)
+        page='man'
+        case $#:${2:-} in
+            1:) :;;
+            2:platforms) page=platforms;;
+            2:patches|2:upstream) page=patches;;
+            2:features) page=features;;
+            *) printf '%s\n' 'Usage: tailbridge man [platforms|patches|features]' >&2;exit 2;;
+        esac
+        command -v "tailbridge_emit_$page" >/dev/null 2>&1 || {
+            printf '%s\n' 'tailbridge: this manual page is not in this copy' >&2;exit 1
+        }
+        "tailbridge_emit_$page"
+        exit $?;;
     host)
         shift
         tailbridge_host_dispatch "$@"
@@ -127,7 +941,6 @@ set -u
 LC_ALL=C
 export LC_ALL
 umask 077
-VERSION=2
 DEFAULT_PODNET_TAG=v0.4.0-beta.25
 DEFAULT_TAILSCALE_TAG=tailscale-ws-1.106.4.4
 PREFIX=
@@ -180,14 +993,15 @@ cat <<'HELP'
 Usage: sh tailbridge [cloud] [COMMAND] [OPTIONS]
        sh tailbridge host COMMAND [OPTIONS]
 Host commands: setup, install, install-ssh, install-stock, up, sh, ps,
-               curl, doctor, mount, unmount, env, http-connect, keys
+               start-stock, stop-stock, curl, doctor, mount, unmount,
+               env, http-connect, keys
 Use 'tailbridge host --help' for host options.
 
 Cloud commands keep the install-cloud-agent.sh interface.
 Fresh installs use podnet v0.4.0-beta.25 and tailscale-ws-1.106.4.4.
 Installed and bundle versions stay selected. Use --latest to select new versions.
 Commands: install (default), prepare, plan, repair, start, stop, up,
-          status, env, uninstall, hash FILE, version
+          status, env, uninstall, hash FILE, version, skill, man
   --prefix DIR              private node directory (root/rootless defaults)
   --latest                  force live latest releases, fresh checksum manifests
   --refresh-checksums        refresh manifests for selected/bundled/installed tags
@@ -227,7 +1041,7 @@ needarg(){ [ "$#" -ge 2 ] || die "missing argument for $1"; }
 while [ "$#" -gt 0 ]; do
     case $1 in
         install|prepare|plan|repair|start|stop|up|status|env|uninstall|_daemon) COMMAND=$1;shift;;
-        hash) COMMAND=hash;needarg "$@";OPERAND=$2;shift 2;;
+        hash) COMMAND='hash';needarg "$@";OPERAND=$2;shift 2;;
         --prefix) needarg "$@";PREFIX=$2;shift 2;;
         --bundle) needarg "$@";BUNDLE=$2;shift 2;;
         --output) needarg "$@";OUTPUT=$2;shift 2;;
@@ -268,7 +1082,7 @@ quote(){ printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 valid_sha(){ printf '%s\n' "$1" | awk 'length($0)==64&&$0!~/[^0-9a-f]/{ok=1}END{exit !ok}'; }
 valid_tag(){ case $1 in ''|*[!A-Za-z0-9._-]*) return 1;; esac; }
 valid_ts_tag(){ printf '%s\n' "$1" | awk '/^tailscale-ws-[0-9]+(\.[0-9]+)*$/{ok=1}END{exit !ok}'; }
-uptime_seconds(){ IFS=' ' read -r clock_up clock_rest < /proc/uptime || return 1;printf '%s\n' "${clock_up%%.*}"; }
+uptime_seconds(){ IFS=' ' read -r clock_up _clock_rest < /proc/uptime || return 1;printf '%s\n' "${clock_up%%.*}"; }
 identity(){
     [ -r "/proc/$1/stat" ] || return 1
     pi_start=$(sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | awk '$1!="Z"{print $20}')
@@ -307,9 +1121,9 @@ check_ancestors(){
 }
 absolute_dir(){
     case $1 in /*) ad_path=$1;; *) ad_path=$PWD/$1;; esac
+    ad_cr=$(printf '\r')
     case $ad_path in *'
-'*|*'
-'*) die 'newlines are not supported in paths';; esac
+'*|*"$ad_cr"*) die 'newlines are not supported in paths';; esac
     # Avoid symlink aliases and dot components in the private state path.
     printf '%s\n' "$ad_path" | awk 'BEGIN{FS="/"}{for(i=1;i<=NF;i++)if($i==".."||$i==".")exit 1}' || die 'use a normalized absolute path (no . or .. components)'
     printf '%s\n' "${ad_path%/}"
@@ -556,7 +1370,7 @@ verify_bundle(){
 acquire_lock(){
     OWN_ID=$(identity $$) || die 'Linux /proc process identity is required'
     printf '%s\n' "$OWN_ID" > "$PREFIX/run/claim.$$" || die 'cannot create lock claim'
-    for al_try in 1 2 3;do
+    for _al_try in 1 2 3;do
         [ ! -d "$PREFIX/run/reclaim.lock" ] || die 'lock recovery in progress; retry'
         if ln "$PREFIX/run/claim.$$" "$PREFIX/run/operation.lock" 2>/dev/null;then
             if [ -d "$PREFIX/run/reclaim.lock" ];then
@@ -810,6 +1624,7 @@ supervise(){
     done
 }
 save_environment(){
+    se_present=;se_value=
     if [ -f "$PREFIX/environment.sh" ] && [ "$REFRESH_ENV" -eq 0 ];then
         cp "$PREFIX/environment.sh" "$WORK/new-environment" || die 'cannot preserve environment'
     else
@@ -862,6 +1677,7 @@ write_config(){
     fi
     case $WS_FALLBACK in off) :;; on|auto) [ -n "$PREFERRED_REGION" ] || die 'DERP fallback needs a private preferred region';; *) die 'invalid fallback';; esac
     {
+        wc_value=
         for wc_key in HOSTNAME_SAVED TAGS SSH_ENABLED ACCEPT_DNS EXIT_NODE WS_REGIONS PREFERRED_REGION WS_FALLBACK CONTROL_RELAY EPHEMERAL;do
             eval 'wc_value=${'"$wc_key"'}'
             printf '%s=' "$wc_key";quote "$wc_value";printf '\n'
@@ -909,8 +1725,10 @@ set -u
 base=$(CDPATH= cd -P "$(dirname "$0")/.." && pwd) || exit 1
 WRAPPER
             case $ww_name in
-                cloud-agent) printf '%s\n' 'exec sh "$base/bridge.sh" --prefix "$base" "$@"';;
-                tailbridge) printf '%s\n' 'case ${1:-} in host) exec sh "$base/bridge.sh" "$@";; cloud|agent) shift;; esac' 'exec sh "$base/bridge.sh" --prefix "$base" "$@"';;
+                cloud-agent|tailbridge)
+                    printf '%s\n' 'case ${1:-} in cloud|agent) shift;; esac' \
+                        'case ${1:-} in host|skill|man|version|--version|-V) exec sh "$base/bridge.sh" "$@";; esac' \
+                        'exec sh "$base/bridge.sh" --prefix "$base" "$@"';;
                 *)
                     printf '%s\n' 'IFS= read -r active < "$base/active" || exit 1' 'case $active in *[!0-9a-f]*|"") exit 1;; esac' '[ "${#active}" -eq 64 ] || exit 1'
                     case $ww_name in
@@ -1052,12 +1870,12 @@ install_node(){
     [ "$NO_LOGIN" -eq 1 ] || configure_up
 }
 main(){
-    [ "$(uname -s)" = Linux ] || die 'Linux is required (podnet is Linux-only)'
+    [ "$COMMAND" = hash ] || [ "$(uname -s)" = Linux ] || die 'Linux is required (podnet is Linux-only)'
     UID_NUM=$(id -u);GID_NUM=$(id -g)
     case $0 in /*) SELF=$0;; *) SELF=$PWD/$0;; esac
     [ -f "$SELF" ] || die 'run the downloaded script as a file'
     if [ "$COMMAND" = install ] && [ -z "$BUNDLE$PODNET_TAG$TAILSCALE_TAG" ] && [ "$FORCE_LATEST" -eq 0 ];then
-        main_source_dir=$(CDPATH= cd -P "$(dirname "$SELF")" && pwd) || die 'cannot locate bootstrap'
+        main_source_dir=$(CDPATH='' cd -P "$(dirname "$SELF")" && pwd) || die 'cannot locate bootstrap'
         if [ -f "$main_source_dir/BUNDLE.sha256" ];then
             BUNDLE=$main_source_dir
             [ "$REFRESH_SUMS" -ne 0 ] || OFFLINE=1
@@ -1065,7 +1883,7 @@ main(){
         fi
     fi
     FETCH_COUNT=0
-    HASH_TOOL=awk
+    HASH_TOOL='awk'
     case $HASH_BACKEND in auto)
         for hb_tool in sha256sum shasum openssl;do if command -v "$hb_tool" >/dev/null 2>&1;then HASH_TOOL=$hb_tool;break;fi;done;;
         awk) :;; *) die 'invalid hash backend';; esac

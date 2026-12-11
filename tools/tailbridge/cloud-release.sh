@@ -2,7 +2,7 @@ quote(){ printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 valid_sha(){ printf '%s\n' "$1" | awk 'length($0)==64&&$0!~/[^0-9a-f]/{ok=1}END{exit !ok}'; }
 valid_tag(){ case $1 in ''|*[!A-Za-z0-9._-]*) return 1;; esac; }
 valid_ts_tag(){ printf '%s\n' "$1" | awk '/^tailscale-ws-[0-9]+(\.[0-9]+)*$/{ok=1}END{exit !ok}'; }
-uptime_seconds(){ IFS=' ' read -r clock_up clock_rest < /proc/uptime || return 1;printf '%s\n' "${clock_up%%.*}"; }
+uptime_seconds(){ IFS=' ' read -r clock_up _clock_rest < /proc/uptime || return 1;printf '%s\n' "${clock_up%%.*}"; }
 identity(){
     [ -r "/proc/$1/stat" ] || return 1
     pi_start=$(sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | awk '$1!="Z"{print $20}')
@@ -41,9 +41,9 @@ check_ancestors(){
 }
 absolute_dir(){
     case $1 in /*) ad_path=$1;; *) ad_path=$PWD/$1;; esac
+    ad_cr=$(printf '\r')
     case $ad_path in *'
-'*|*'
-'*) die 'newlines are not supported in paths';; esac
+'*|*"$ad_cr"*) die 'newlines are not supported in paths';; esac
     # Avoid symlink aliases and dot components in the private state path.
     printf '%s\n' "$ad_path" | awk 'BEGIN{FS="/"}{for(i=1;i<=NF;i++)if($i==".."||$i==".")exit 1}' || die 'use a normalized absolute path (no . or .. components)'
     printf '%s\n' "${ad_path%/}"

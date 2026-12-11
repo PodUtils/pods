@@ -2,12 +2,17 @@
 # SPDX-License-Identifier: 0BSD
 # Check the generated artifact gate in a private copy.
 set -eu
-root=$(CDPATH= cd -P "$(dirname "$0")/../.." && pwd)
+root=$(CDPATH='' cd -P "$(dirname "$0")/../.." && pwd)
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/tailbridge-build-check.XXXXXX")
 trap 'rm -rf "$fixture"' 0
-mkdir -p "$fixture/tools" "$fixture/scripts"
+mkdir -p "$fixture/tools" "$fixture/scripts" "$fixture/docs" "$fixture/skills/tailbridge"
 cp -R "$root/tools/tailbridge" "$fixture/tools/"
 cp "$root/scripts/tailbridge" "$fixture/scripts/"
+cp "$root/docs/tailbridge.md" "$fixture/docs/"
+cp "$root/skills/tailbridge/SKILL.md" "$fixture/skills/tailbridge/"
+for page in platforms upstream features;do
+    [ ! -f "$root/docs/tailbridge-$page.md" ] || cp "$root/docs/tailbridge-$page.md" "$fixture/docs/"
+done
 build=$fixture/tools/tailbridge/build.sh
 artifact=$fixture/scripts/tailbridge
 sh "$build" --check

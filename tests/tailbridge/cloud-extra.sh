@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: 0BSD
 # Source this file from cloud.sh after its compatibility checks.
+# shellcheck disable=SC2034 # Sourced controller functions read these variables.
 relock(){
     rb_dir=$1
     : > "$rb_dir/BUNDLE.sha256"
@@ -21,6 +22,11 @@ t_single_file_bundle(){
     sh "$T/bundle/tailbridge" cloud --prefix "$T/named-bundle" --persistence none --no-login
     [ "$(count_requests)" = "$before" ]
     "$T/named-bundle/bin/tailbridge" cloud env | grep -q TS_SOCKET
+    "$T/named-bundle/bin/tailbridge" cloud --version | grep -q '^tailbridge 0.1.0$'
+    "$T/named-bundle/bin/cloud-agent" --version | grep -q '^tailbridge 0.1.0$'
+    "$T/named-bundle/bin/tailbridge" skill > "$T/wrapper-skill"
+    sh "$SCRIPT" skill > "$T/standalone-skill"
+    cmp "$T/wrapper-skill" "$T/standalone-skill"
     "$T/named-bundle/bin/tailbridge" stop
 }
 t_legacy_bundle(){

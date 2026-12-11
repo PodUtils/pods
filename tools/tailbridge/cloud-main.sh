@@ -1,10 +1,10 @@
 main(){
-    [ "$(uname -s)" = Linux ] || die 'Linux is required (podnet is Linux-only)'
+    [ "$COMMAND" = hash ] || [ "$(uname -s)" = Linux ] || die 'Linux is required (podnet is Linux-only)'
     UID_NUM=$(id -u);GID_NUM=$(id -g)
     case $0 in /*) SELF=$0;; *) SELF=$PWD/$0;; esac
     [ -f "$SELF" ] || die 'run the downloaded script as a file'
     if [ "$COMMAND" = install ] && [ -z "$BUNDLE$PODNET_TAG$TAILSCALE_TAG" ] && [ "$FORCE_LATEST" -eq 0 ];then
-        main_source_dir=$(CDPATH= cd -P "$(dirname "$SELF")" && pwd) || die 'cannot locate bootstrap'
+        main_source_dir=$(CDPATH='' cd -P "$(dirname "$SELF")" && pwd) || die 'cannot locate bootstrap'
         if [ -f "$main_source_dir/BUNDLE.sha256" ];then
             BUNDLE=$main_source_dir
             [ "$REFRESH_SUMS" -ne 0 ] || OFFLINE=1
@@ -12,7 +12,7 @@ main(){
         fi
     fi
     FETCH_COUNT=0
-    HASH_TOOL=awk
+    HASH_TOOL='awk'
     case $HASH_BACKEND in auto)
         for hb_tool in sha256sum shasum openssl;do if command -v "$hb_tool" >/dev/null 2>&1;then HASH_TOOL=$hb_tool;break;fi;done;;
         awk) :;; *) die 'invalid hash backend';; esac

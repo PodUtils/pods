@@ -1,7 +1,7 @@
 acquire_lock(){
     OWN_ID=$(identity $$) || die 'Linux /proc process identity is required'
     printf '%s\n' "$OWN_ID" > "$PREFIX/run/claim.$$" || die 'cannot create lock claim'
-    for al_try in 1 2 3;do
+    for _al_try in 1 2 3;do
         [ ! -d "$PREFIX/run/reclaim.lock" ] || die 'lock recovery in progress; retry'
         if ln "$PREFIX/run/claim.$$" "$PREFIX/run/operation.lock" 2>/dev/null;then
             if [ -d "$PREFIX/run/reclaim.lock" ];then

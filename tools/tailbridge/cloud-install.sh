@@ -1,4 +1,5 @@
 save_environment(){
+    se_present=;se_value=
     if [ -f "$PREFIX/environment.sh" ] && [ "$REFRESH_ENV" -eq 0 ];then
         cp "$PREFIX/environment.sh" "$WORK/new-environment" || die 'cannot preserve environment'
     else
@@ -51,6 +52,7 @@ write_config(){
     fi
     case $WS_FALLBACK in off) :;; on|auto) [ -n "$PREFERRED_REGION" ] || die 'DERP fallback needs a private preferred region';; *) die 'invalid fallback';; esac
     {
+        wc_value=
         for wc_key in HOSTNAME_SAVED TAGS SSH_ENABLED ACCEPT_DNS EXIT_NODE WS_REGIONS PREFERRED_REGION WS_FALLBACK CONTROL_RELAY EPHEMERAL;do
             eval 'wc_value=${'"$wc_key"'}'
             printf '%s=' "$wc_key";quote "$wc_value";printf '\n'
@@ -98,8 +100,10 @@ set -u
 base=$(CDPATH= cd -P "$(dirname "$0")/.." && pwd) || exit 1
 WRAPPER
             case $ww_name in
-                cloud-agent) printf '%s\n' 'exec sh "$base/bridge.sh" --prefix "$base" "$@"';;
-                tailbridge) printf '%s\n' 'case ${1:-} in host) exec sh "$base/bridge.sh" "$@";; cloud|agent) shift;; esac' 'exec sh "$base/bridge.sh" --prefix "$base" "$@"';;
+                cloud-agent|tailbridge)
+                    printf '%s\n' 'case ${1:-} in cloud|agent) shift;; esac' \
+                        'case ${1:-} in host|skill|man|version|--version|-V) exec sh "$base/bridge.sh" "$@";; esac' \
+                        'exec sh "$base/bridge.sh" --prefix "$base" "$@"';;
                 *)
                     printf '%s\n' 'IFS= read -r active < "$base/active" || exit 1' 'case $active in *[!0-9a-f]*|"") exit 1;; esac' '[ "${#active}" -eq 64 ] || exit 1'
                     case $ww_name in

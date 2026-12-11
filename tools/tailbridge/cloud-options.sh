@@ -3,7 +3,6 @@ set -u
 LC_ALL=C
 export LC_ALL
 umask 077
-VERSION=2
 DEFAULT_PODNET_TAG=v0.4.0-beta.25
 DEFAULT_TAILSCALE_TAG=tailscale-ws-1.106.4.4
 PREFIX=
@@ -56,14 +55,15 @@ cat <<'HELP'
 Usage: sh tailbridge [cloud] [COMMAND] [OPTIONS]
        sh tailbridge host COMMAND [OPTIONS]
 Host commands: setup, install, install-ssh, install-stock, up, sh, ps,
-               curl, doctor, mount, unmount, env, http-connect, keys
+               start-stock, stop-stock, curl, doctor, mount, unmount,
+               env, http-connect, keys
 Use 'tailbridge host --help' for host options.
 
 Cloud commands keep the install-cloud-agent.sh interface.
 Fresh installs use podnet v0.4.0-beta.25 and tailscale-ws-1.106.4.4.
 Installed and bundle versions stay selected. Use --latest to select new versions.
 Commands: install (default), prepare, plan, repair, start, stop, up,
-          status, env, uninstall, hash FILE, version
+          status, env, uninstall, hash FILE, version, skill, man
   --prefix DIR              private node directory (root/rootless defaults)
   --latest                  force live latest releases, fresh checksum manifests
   --refresh-checksums        refresh manifests for selected/bundled/installed tags
@@ -103,7 +103,7 @@ needarg(){ [ "$#" -ge 2 ] || die "missing argument for $1"; }
 while [ "$#" -gt 0 ]; do
     case $1 in
         install|prepare|plan|repair|start|stop|up|status|env|uninstall|_daemon) COMMAND=$1;shift;;
-        hash) COMMAND=hash;needarg "$@";OPERAND=$2;shift 2;;
+        hash) COMMAND='hash';needarg "$@";OPERAND=$2;shift 2;;
         --prefix) needarg "$@";PREFIX=$2;shift 2;;
         --bundle) needarg "$@";BUNDLE=$2;shift 2;;
         --output) needarg "$@";OUTPUT=$2;shift 2;;
