@@ -72,6 +72,19 @@ tb_host_ssh_checksum() {
     done
     tb_host_error 'release notes have no matching source checksum'; return 1
 }
+tb_host_archive_check() {
+    tb_hac_archive=$1; tb_hac_root=$2
+    tar -tzf "$tb_hac_archive" > "$WORK/archive-names" 2>/dev/null || { tb_host_error 'cannot read source archive names'; return 1; }
+    awk -v root="$tb_hac_root" '
+        $0!=root && index($0,root "/")!=1 {bad=1}
+        {n=split($0,a,"/");for(i=1;i<=n;i++)if(a[i]==".."||a[i]==".")bad=1}
+        END{exit bad}' "$WORK/archive-names" || { tb_host_error 'source archive has an unexpected or unsafe member name'; return 1; }
+    tar -tvzf "$tb_hac_archive" > "$WORK/archive-types" 2>/dev/null || { tb_host_error 'cannot read source archive types'; return 1; }
+    awk -v root="$tb_hac_root" '
+        {type=substr($1,1,1);if(type!="d"&&type!="-")bad=1}
+        ($NF==root||$NF==root "/") && type!="d" {bad=1}
+        END{exit bad}' "$WORK/archive-types" || { tb_host_error 'source archive contains links or an invalid root type'; return 1; }
+}
 tb_host_install_deps() {
     command -v apt-get >/dev/null 2>&1 || { tb_host_error 'no apt-get; install compiler, static libraries, make, readelf and base64 manually'; return 1; }
     if [ "$(id -u)" -eq 0 ]; then
@@ -92,25 +105,24 @@ tb_host_install_ssh() {
         case $1 in --source) TBHI_SOURCE=$2;; --version) TBHI_VERSION=$2;; --prefix) TBH_PREFIX=$2;; --compiler) TBHI_CC=$2;; *) return 2;; esac
         shift 2
     done
-    case $TBHI_SOURCE in system) command -v ssh >/dev/null 2>&1 || return 1; printf '%s\n' 'Use the existing system OpenSSH client.'; return 0;; win32|upstream) :;; *) return 2;; esac
-    tb_host_path "$TBH_PREFIX" || return 2
+    case $TBHI_SOURCE in system) command -v ssh >/dev/null 2>&1 || { tb_host_error 'system OpenSSH client is missing'; return 1; }; printf '%s\n' 'Use the existing system OpenSSH client.'; return 0;; win32|upstream) :;; *) tb_host_error 'unknown OpenSSH source'; return 2;; esac
+    tb_host_path "$TBH_PREFIX" || { tb_host_error 'client prefix must be an absolute safe path'; return 2; }
     [ "$TBHI_DEPS" -eq 0 ] || tb_host_install_deps || return 1
     for tb_hi_tool in "$TBHI_CC" make readelf base64 tar; do command -v "$tb_hi_tool" >/dev/null 2>&1 || { tb_host_error 'source build dependency is missing'; return 1; }; done
     case $("$TBHI_CC" -dumpmachine 2>/dev/null):$TBHI_CC in *musl*) :;; *) tb_host_error 'source build requires a musl compiler'; return 1;; esac
     tb_hi_free=$(df -Pk "$WORK" | awk 'NR==2{print $4}')
     [ "$tb_hi_free" -ge 10485760 ] || { tb_host_error 'source build requires 10 GB of free disk'; return 1; }
-    TBHI_VERSION=$(tb_host_ssh_version) || return 1
+    TBHI_VERSION=$(tb_host_ssh_version) || { tb_host_error 'cannot select an OpenSSH release'; return 1; }
     printf '%s\n' "$TBHI_VERSION" | grep -Eq '^[0-9]+\.[0-9]+p[0-9]+$' || { tb_host_error 'OpenSSH version is invalid'; return 1; }
     tb_hi_b64=$(tb_host_ssh_checksum) || return 1
     while [ "$(( ${#tb_hi_b64} % 4 ))" -ne 0 ]; do tb_hi_b64=$tb_hi_b64=; done
     tb_hi_sha=$(printf '%s' "$tb_hi_b64" | base64 -d 2>/dev/null | od -An -v -tx1 | tr -d ' \n')
     [ "${#tb_hi_sha}" -eq 64 ] || { tb_host_error 'release checksum is invalid'; return 1; }
-    tb_host_fetch "https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-$TBHI_VERSION.tar.gz" "$WORK/openssh.tgz" || return 1
+    tb_host_fetch "https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-$TBHI_VERSION.tar.gz" "$WORK/openssh.tgz" || { tb_host_error 'cannot download the selected OpenSSH source'; return 1; }
     [ "$(tb_host_hash "$WORK/openssh.tgz")" = "$tb_hi_sha" ] || { tb_host_error 'OpenSSH source checksum mismatch'; return 1; }
-    tar -tzf "$WORK/openssh.tgz" | awk -v root="openssh-$TBHI_VERSION/" 'index($0,root)!=1||$0~/\/\.\.\//||$0~/^\//{bad=1}END{exit bad}' || return 1
-    tar -tvzf "$WORK/openssh.tgz" | awk 'substr($1,1,1)!="d"&&substr($1,1,1)!="-"{bad=1}END{exit bad}' || return 1
-    tar -xzf "$WORK/openssh.tgz" -C "$WORK" || return 1
-    tb_host_private "$TBH_PREFIX" && tb_host_private "$TBH_PREFIX/clients" || return 1
+    tb_host_archive_check "$WORK/openssh.tgz" "openssh-$TBHI_VERSION" || return 1
+    tar -xzf "$WORK/openssh.tgz" -C "$WORK" || { tb_host_error 'cannot extract the checked OpenSSH source'; return 1; }
+    tb_host_private "$TBH_PREFIX" && tb_host_private "$TBH_PREFIX/clients" || { tb_host_error 'cannot prepare private client directories'; return 1; }
     tb_hi_dest=$TBH_PREFIX/clients/openssh-$TBHI_VERSION
     [ ! -e "$tb_hi_dest" ] || { tb_host_error 'client version directory already exists; select it explicitly or use another prefix'; return 1; }
     if ! (
@@ -122,8 +134,8 @@ tb_host_install_ssh() {
     for tb_hi_binary in ssh ssh-keygen sftp scp; do
         tb_host_static_elf "$WORK/openssh-$TBHI_VERSION/$tb_hi_binary" || { tb_host_error 'client has an ELF interpreter or shared dependency'; return 1; }
     done
-    mkdir "$tb_hi_dest" || return 1
-    for tb_hi_binary in ssh ssh-keygen sftp scp; do cp "$WORK/openssh-$TBHI_VERSION/$tb_hi_binary" "$tb_hi_dest/$tb_hi_binary" && chmod 755 "$tb_hi_dest/$tb_hi_binary" || return 1; done
+    mkdir "$tb_hi_dest" || { tb_host_error 'cannot create the client version directory'; return 1; }
+    for tb_hi_binary in ssh ssh-keygen sftp scp; do cp "$WORK/openssh-$TBHI_VERSION/$tb_hi_binary" "$tb_hi_dest/$tb_hi_binary" && chmod 755 "$tb_hi_dest/$tb_hi_binary" || { tb_host_error 'cannot install a verified static client'; return 1; }; done
     printf 'OpenSSH %s clients passed the static ELF checks.\n' "$TBHI_VERSION"
     printf '%s\n' 'Select the installed ssh path with host setup --ssh.'
 }
@@ -145,8 +157,7 @@ tb_host_install_stock() {
     tb_hst_sha=$(tr -d '[:space:]' < "$WORK/stock.sha")
     [ "${#tb_hst_sha}" -eq 64 ] && [ "$(tb_host_hash "$WORK/stock.tgz")" = "$tb_hst_sha" ] || { tb_host_error 'stock Tailscale checksum mismatch'; return 1; }
     tb_hst_root=${tb_hst_tar%.tgz}
-    tar -tzf "$WORK/stock.tgz" | awk -v r="$tb_hst_root/" 'index($0,r)!=1||$0~/\/\.\.\//{bad=1}END{exit bad}' || return 1
-    tar -tvzf "$WORK/stock.tgz" | awk 'substr($1,1,1)!="d"&&substr($1,1,1)!="-"{bad=1}END{exit bad}' || return 1
+    tb_host_archive_check "$WORK/stock.tgz" "$tb_hst_root" || return 1
     tar -xzf "$WORK/stock.tgz" -C "$WORK" || return 1
     command -v readelf >/dev/null 2>&1 || { tb_host_error 'stock clients require readelf for static ELF checks'; return 1; }
     for tb_hst_bin in tailscale tailscaled; do tb_host_static_elf "$WORK/$tb_hst_root/$tb_hst_bin" || { tb_host_error 'stock client is not statically linked'; return 1; }; done

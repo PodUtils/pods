@@ -172,5 +172,6 @@ COUNT=$((COUNT+3))
 if command -v python3 >/dev/null 2>&1; then
     python3 "$HERE/host-connect.py" "$ROOT"
     python3 "$HERE/host-stream.py" "$TOOL"
+    python3 "$HERE/host-archive.py" "$ROOT"
 else printf '%s\n' 'SKIP optional CONNECT and streaming tests: python3 is absent'; fi
 printf 'PASS %s host checks\n' "$COUNT"
