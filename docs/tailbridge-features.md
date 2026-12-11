@@ -19,8 +19,8 @@ is not a cloud-node prefix. Neither format is the `pods.lock` contract.
 | Control protocol on port 443 | Managed and stock daemon `TS_FORCE_NOISE_443=true`. |
 | Disable upstream log upload | Managed default; stock `BRIDGE_TS_NOLOGS`. |
 | Private socket and transient state | Managed ephemeral state; stock `start-stock` uses `--state=mem:`. |
-| Existing-daemon reuse | Managed unchanged rerun; stock pid plus process-start identity check. |
-| Local SOCKS and HTTP listener | Stock `BRIDGE_SOCKS_ADDR`/`BRIDGE_HTTP_ADDR`; loopback only. |
+| Existing-daemon reuse | Managed unchanged rerun; stock boot ID, pid and process-start identity check. |
+| Local SOCKS and HTTP listener | Cloud `--socks5-listen`/`--http-proxy-listen`, or stock `BRIDGE_SOCKS_ADDR`/`BRIDGE_HTTP_ADDR`; loopback only. |
 | Accept approved subnet routes | Explicit setup `--accept-routes` for auth-key enrollment. Policy approval remains external. |
 | OpenSSH user-key login | Setup `--ssh-auth key` with a private key file. |
 | Tailscale SSH without user key | Setup `--ssh-auth tailscale` for a supported Linux host. |
@@ -40,7 +40,7 @@ is not a cloud-node prefix. Neither format is the `pods.lock` contract.
 | `host-sh` literal/file/stdin | `host sh CODE`, `-f FILE`, or `-`; Bash with POSIX sh fallback. |
 | `host-ps` literal/file/stdin | `host ps CODE`, `-f FILE`, or `-`; UTF-8/base64 through stdin. |
 | Windows long-script fallback | Stdin transfer for every size; no script payload in argv. |
-| Windows plain separated output | Remove CR from both streams and retain SSH/remote status. |
+| Windows plain separated output | Stream both outputs through private FIFO filters, remove CR, and retain SSH/remote status. |
 | Host HTTP proxy first | `host curl` uses the selected loopback HTTP listener. |
 | Podnet HTTP fallback | Retry only a connection failure, through the selected LocalAPI socket. |
 | Platform proxy HTTP | Scoped curl `--proxytunnel` with the explicit proxy. |

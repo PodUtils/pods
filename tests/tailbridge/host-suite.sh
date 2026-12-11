@@ -81,6 +81,15 @@ expect 0 env TAILBRIDGE_HOST_PREFIX="$TEST/no-profile" BRIDGE_SSH_CONFIG="$TEST/
 chmod 644 "$TEST/external-config"
 expect 1 env TAILBRIDGE_HOST_PREFIX="$TEST/no-profile" BRIDGE_SSH_CONFIG="$TEST/external-config" sh "$TOOL" host sh 'true'
 expect 0 sh "$TOOL" host install-tools
+mkdir -p "$TEST/stock-record/stock"
+cp "$TEST/bin/ssh" "$TEST/stock-record/stock/tailscaled"
+printf '1 1\n' > "$TEST/stock-record/stock.pid"
+expect 1 env TAILBRIDGE_HOST_PREFIX="$TEST/stock-record" sh "$TOOL" host stop-stock
+expect 1 env TAILBRIDGE_HOST_PREFIX="$TEST/stock-record" sh "$TOOL" host start-stock
+printf '1 1 previous-boot\n' > "$TEST/stock-record/stock.pid"
+expect 1 env TAILBRIDGE_HOST_PREFIX="$TEST/stock-record" sh "$TOOL" host stop-stock
+printf '1 0 %s\n' "$(cat /proc/sys/kernel/random/boot_id)" > "$TEST/stock-record/stock.pid"
+expect 1 env TAILBRIDGE_HOST_PREFIX="$TEST/stock-record" sh "$TOOL" host stop-stock
 expect 0 sh "$TOOL" host sh 'printf fixture'
 grep -q 'printf fixture' "$FAKE_CAPTURE"
 expect 19 env FAKE_SSH_RC=19 sh "$TOOL" host sh 'exit 19'
@@ -108,6 +117,9 @@ printf '%s\n' 'target ssh-ed25519 Zml4dHVyZQ==' > "$TAILBRIDGE_HOST_PREFIX/known
 expect 0 sh "$TOOL" host setup --target target --user task --transport platform --ssh-auth tailscale --trust-on-first-use
 grep -q Zml4dHVyZQ "$TAILBRIDGE_HOST_PREFIX/known_hosts"
 COUNT=$((COUNT+3))
+expect 0 sh -c '. "$1/tools/tailbridge/host-common.sh"; . "$1/tools/tailbridge/host-install.sh"; WORK=$2; TBHI_VERSION=10.6p2; tb_host_fetch() { printf "%s\n" "- SHA256 (openssh-10.6p2.tar.gz) = YWJjZA==" > "$2"; }; [ "$(tb_host_ssh_checksum)" = YWJjZA== ]' sh "$ROOT" "$TEST"
+expect 0 sh -c '. "$1/tools/tailbridge/host-common.sh"; . "$1/tools/tailbridge/host-install.sh"; WORK=$2; TBHI_VERSION=10.6p1; tb_host_fetch() { case $1 in *release-10.6p1*) return 1;; esac; printf "%s\n" "- SHA256 (openssh-10.6p1.tar.gz) = YWJjZA==" > "$2"; }; [ "$(tb_host_ssh_checksum)" = YWJjZA== ]' sh "$ROOT" "$TEST"
+expect 1 sh -c '. "$1/tools/tailbridge/host-common.sh"; . "$1/tools/tailbridge/host-install.sh"; WORK=$2; TBHI_VERSION=10.6p2; tb_host_fetch() { printf "%s\n" "- SHA256 (openssh-10.6p2.tar.gz) = YWJjZA==" "- SHA256 (openssh-10.6p2.tar.gz) = YWJjZA==" > "$2"; }; tb_host_ssh_checksum' sh "$ROOT" "$TEST"
 mkdir "$TEST/real"
 ln -s "$TEST/real" "$TEST/link"
 expect 1 setup_key --prefix "$TEST/link/profile"
@@ -157,5 +169,8 @@ expect 0 sh -c '. "$1/tools/tailbridge/host-install.sh"; TBH_PREFIX=$2; BRIDGE_S
 grep -q '^agent-ab42$' "$FAKE_ARGS"
 grep -q '^v9$' "$FAKE_ARGS"
 COUNT=$((COUNT+3))
-if command -v python3 >/dev/null 2>&1; then python3 "$HERE/host-connect.py" "$ROOT"; else printf '%s\n' 'SKIP optional Python CONNECT fallback tests: python3 is absent'; fi
+if command -v python3 >/dev/null 2>&1; then
+    python3 "$HERE/host-connect.py" "$ROOT"
+    python3 "$HERE/host-stream.py" "$TOOL"
+else printf '%s\n' 'SKIP optional CONNECT and streaming tests: python3 is absent'; fi
 printf 'PASS %s host checks\n' "$COUNT"

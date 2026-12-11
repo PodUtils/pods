@@ -9,7 +9,8 @@ tb_host_fetch() {
     else tb_host_error 'download requires curl or wget'; return 1; fi
 }
 tb_host_session_hostname() {
-    printf '%s' "${BRIDGE_SESSION_ID#cse_}" | LC_ALL=C tr -cd 'A-Za-z0-9' | tr 'A-Z' 'a-z' | cut -c1-20 | sed 's/^/agent-/'
+    tb_hsh_id=$(printf '%s' "${BRIDGE_SESSION_ID#cse_}" | LC_ALL=C tr -cd 'A-Za-z0-9' | tr 'A-Z' 'a-z' | cut -c1-20)
+    printf 'agent-%s\n' "${tb_hsh_id:-x}"
 }
 tb_host_install_node() {
     tb_hin_hostname=0; tb_hin_podnet=0
@@ -59,6 +60,18 @@ tb_host_static_elf() {
         readelf -l "$1" > "$WORK/elf-program" && readelf -d "$1" > "$WORK/elf-dynamic" || return 1
     ! grep -q 'INTERP' "$WORK/elf-program" && ! grep -q '(NEEDED)' "$WORK/elf-dynamic"
 }
+tb_host_ssh_checksum() {
+    tb_hsc_re=$(printf '%s' "$TBHI_VERSION" | sed 's/\./\\./g')
+    for tb_hsc_note in "$TBHI_VERSION" "${TBHI_VERSION%p*}"; do
+        if tb_host_fetch "https://www.openssh.org/txt/release-$tb_hsc_note?n=$(date +%s)-$$" "$WORK/openssh-notes" 2>/dev/null; then
+            sed -nE "s/^[[:space:]]*-?[[:space:]]*SHA256 \(openssh-${tb_hsc_re}\.tar\.gz\) = ([A-Za-z0-9+\/=]+).*/\1/p" "$WORK/openssh-notes" > "$WORK/openssh-checksum"
+            tb_hsc_count=$(wc -l < "$WORK/openssh-checksum" | tr -d ' ')
+            [ "$tb_hsc_count" -le 1 ] || { tb_host_error 'release notes contain duplicate source checksums'; return 1; }
+            if [ "$tb_hsc_count" -eq 1 ]; then cat "$WORK/openssh-checksum"; return 0; fi
+        fi
+    done
+    tb_host_error 'release notes have no matching source checksum'; return 1
+}
 tb_host_install_deps() {
     command -v apt-get >/dev/null 2>&1 || { tb_host_error 'no apt-get; install compiler, static libraries, make, readelf and base64 manually'; return 1; }
     if [ "$(id -u)" -eq 0 ]; then
@@ -88,10 +101,7 @@ tb_host_install_ssh() {
     [ "$tb_hi_free" -ge 10485760 ] || { tb_host_error 'source build requires 10 GB of free disk'; return 1; }
     TBHI_VERSION=$(tb_host_ssh_version) || return 1
     printf '%s\n' "$TBHI_VERSION" | grep -Eq '^[0-9]+\.[0-9]+p[0-9]+$' || { tb_host_error 'OpenSSH version is invalid'; return 1; }
-    tb_hi_ver_re=$(printf '%s' "$TBHI_VERSION" | sed 's/\./\\./g')
-    tb_host_fetch "https://www.openssh.com/txt/release-${TBHI_VERSION%p*}?n=$(date +%s)-$$" "$WORK/openssh-notes" || return 1
-    tb_hi_b64=$(sed -nE "s/^[[:space:]]*-?[[:space:]]*SHA256 \(openssh-${tb_hi_ver_re}\.tar\.gz\) = ([A-Za-z0-9+\/=]+).*/\1/p" "$WORK/openssh-notes")
-    [ -n "$tb_hi_b64" ] || { tb_host_error 'release notes have no matching source checksum'; return 1; }
+    tb_hi_b64=$(tb_host_ssh_checksum) || return 1
     while [ "$(( ${#tb_hi_b64} % 4 ))" -ne 0 ]; do tb_hi_b64=$tb_hi_b64=; done
     tb_hi_sha=$(printf '%s' "$tb_hi_b64" | base64 -d 2>/dev/null | od -An -v -tx1 | tr -d ' \n')
     [ "${#tb_hi_sha}" -eq 64 ] || { tb_host_error 'release checksum is invalid'; return 1; }
@@ -148,14 +158,16 @@ tb_host_stock_identity() {
     [ -r "/proc/$1/stat" ] || return 1
     awk '{sub(/^.*\) /, "");print $20}' "/proc/$1/stat"
 }
+tb_host_stock_boot() { cat /proc/sys/kernel/random/boot_id; }
 tb_host_start_stock() {
     [ "$#" -eq 0 ] || return 2
     tb_host_path "$TBH_PREFIX" && tb_host_private "$TBH_PREFIX" || return 1
     if [ -n "${BRIDGE_SESSION_ID:-}" ]; then tb_host_session_hostname > "$TBH_PREFIX/stock.hostname"; fi
     [ -x "$TBH_PREFIX/stock/tailscaled" ] || { tb_host_error 'run host install-stock first'; return 1; }
     if [ -f "$TBH_PREFIX/stock.pid" ]; then
-        read -r tb_hss_pid tb_hss_ticks < "$TBH_PREFIX/stock.pid" || return 1
+        read -r tb_hss_pid tb_hss_ticks tb_hss_boot < "$TBH_PREFIX/stock.pid" || return 1
         case $tb_hss_pid:$tb_hss_ticks in *[!0-9:]*) return 1;; esac
+        [ -n "$tb_hss_boot" ] && [ "$tb_hss_boot" = "$(tb_host_stock_boot)" ] || { tb_host_error 'saved stock record has no matching boot identity'; return 1; }
         [ "$(tb_host_stock_identity "$tb_hss_pid")" != "$tb_hss_ticks" ] || { printf '%s\n' 'Stock private node is already running.'; return 0; }
     fi
     tb_hss_socks=${BRIDGE_SOCKS_ADDR:-127.0.0.1:1055}; tb_hss_http=${BRIDGE_HTTP_ADDR:-127.0.0.1:1056}
@@ -171,7 +183,7 @@ tb_host_start_stock() {
     TS_FORCE_NOISE_443=true nohup "$TBH_PREFIX/stock/tailscaled" "$@" > "$TBH_PREFIX/stock.log" 2>&1 < /dev/null &
     tb_hss_pid=$!
     tb_hss_ticks=$(tb_host_stock_identity "$tb_hss_pid") || return 1
-    printf '%s %s\n' "$tb_hss_pid" "$tb_hss_ticks" > "$TBH_PREFIX/stock.pid"
+    printf '%s %s %s\n' "$tb_hss_pid" "$tb_hss_ticks" "$(tb_host_stock_boot)" > "$TBH_PREFIX/stock.pid"
     tb_hss_wait=0
     while [ "$tb_hss_wait" -lt 30 ]; do
         [ ! -S "$TBH_PREFIX/stock.sock" ] || { printf '%s\n' 'Stock private node started. Select its socket and client in host setup.'; return 0; }
@@ -183,8 +195,9 @@ tb_host_stop_stock() {
     [ "$#" -eq 0 ] || return 2
     tb_host_path "$TBH_PREFIX" || return 2
     [ -f "$TBH_PREFIX/stock.pid" ] || return 0
-    read -r tb_hss_pid tb_hss_ticks < "$TBH_PREFIX/stock.pid" || return 1
+    read -r tb_hss_pid tb_hss_ticks tb_hss_boot < "$TBH_PREFIX/stock.pid" || return 1
     case $tb_hss_pid:$tb_hss_ticks in *[!0-9:]*) return 1;; esac
+    [ -n "$tb_hss_boot" ] && [ "$tb_hss_boot" = "$(tb_host_stock_boot)" ] || { tb_host_error 'saved stock record has no matching boot identity'; return 1; }
     [ "$(tb_host_stock_identity "$tb_hss_pid")" = "$tb_hss_ticks" ] || { tb_host_error 'saved stock process identity no longer matches'; return 1; }
     tb_host_bounded 10 "$TBH_PREFIX/stock/tailscale" "--socket=$TBH_PREFIX/stock.sock" logout > /dev/null 2>&1 || :
     kill -TERM "$tb_hss_pid" || return 1

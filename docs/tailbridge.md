@@ -65,6 +65,15 @@ fallback checks SHA-256 when native hash programs are absent. Podnet needs
 a supported Linux architecture and permitted containment capabilities.
 Userspace Tailscale needs no TUN or kernel route changes.
 
+Managed nodes can expose private loopback listeners with
+`--http-proxy-listen 127.0.0.1:1056` and
+`--socks5-listen 127.0.0.1:1055`. These are saved per node. The defaults
+are disabled. `--no-http-proxy` and `--no-socks5` remove the selections.
+Only loopback addresses and valid TCP ports are accepted. The selected
+HTTP listener gives `host curl` a direct userspace fallback when podnet
+containment is unavailable. Podnet and the stock-node fallback remain
+available. No global application proxy setting changes.
+
 Use `--prefix DIR` for durable storage. `--persistent-identity` keeps
 enrollment across daemon restarts. `--ephemeral` uses memory state and
 needs another browser approval after a daemon restart or binary update.
@@ -200,6 +209,11 @@ script exit status. PowerShell operations
 require a PowerShell default SSH shell. Both commands return the remote
 script's status. SSH errors use 255.
 
+PowerShell output uses separate FIFO filters. With `stdbuf`, partial
+output is available before the command ends. Minimal hosts without that
+optional utility retain the original binary-safe `tr` path. That path
+can buffer partial output when its destination is a pipe.
+
 `curl` uses the selected local tailnet HTTP proxy first. If the TCP
 connection fails before an application request, it can use podnet through
 the selected private socket. Platform mode uses the explicit CONNECT
@@ -237,7 +251,8 @@ portable version. If resolution fails, it tries the newest upstream
 portable release. `--source upstream` selects that source directly.
 `--version` pins an exact portable version.
 
-The source path checks the SHA-256 from the OpenSSH release notes before
+The source path checks the SHA-256 from the exact portable release notes,
+then the base release notes when needed, before
 building. It needs a musl compiler, compatible static OpenSSL/zlib
 libraries, make, readelf, base64 and 10 GB of free space. Use
 `BRIDGE_BUILD_CPPFLAGS` and `BRIDGE_BUILD_LDFLAGS` for private static

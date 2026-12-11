@@ -82,12 +82,21 @@ tb_host_script() {
     { printf '%s\n' "\$ProgressPreference='SilentlyContinue'"; cat "$WORK/code"; } | base64 | tr -d '\r\n' > "$WORK/code.b64"
     tb_hs_b64=$(cat "$WORK/code.b64")
     tb_hs_iex="iex ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$tb_hs_b64')))"
-    # Private files keep the two streams and status separate on POSIX shells.
+    # FIFO readers keep output live and preserve the SSH status on POSIX shells.
     printf '%s\n' "$tb_hs_iex" > "$WORK/ps-command"
-    if "$TBH_SSH" -F "$TBH_CONFIG" host '& ([Diagnostics.Process]::GetCurrentProcess().Path) -NoProfile -NonInteractive -Command -; exit $LASTEXITCODE' < "$WORK/ps-command" > "$WORK/stdout" 2> "$WORK/stderr"; then tb_hs_rc=0; else tb_hs_rc=$?; fi
-    tr -d '\r' < "$WORK/stdout"
-    tr -d '\r' < "$WORK/stderr" >&2
+    mkfifo "$WORK/stdout" "$WORK/stderr" || return 1
+    tb_host_filter < "$WORK/stdout" & TBH_OUT_PID=$!
+    tb_host_filter < "$WORK/stderr" >&2 & TBH_ERR_PID=$!
+    "$TBH_SSH" -F "$TBH_CONFIG" host '& ([Diagnostics.Process]::GetCurrentProcess().Path) -NoProfile -NonInteractive -Command -; exit $LASTEXITCODE' < "$WORK/ps-command" > "$WORK/stdout" 2> "$WORK/stderr" & TBH_SSH_PID=$!
+    if wait "$TBH_SSH_PID"; then tb_hs_rc=0; else tb_hs_rc=$?; fi
+    TBH_SSH_PID=
+    wait "$TBH_OUT_PID" || :; TBH_OUT_PID=
+    wait "$TBH_ERR_PID" || :; TBH_ERR_PID=
     return "$tb_hs_rc"
+}
+tb_host_filter() {
+    if command -v stdbuf >/dev/null 2>&1; then stdbuf -o0 tr -d '\r'
+    else tr -d '\r'; fi
 }
 tb_host_curl() {
     [ "$#" -gt 0 ] || return 2

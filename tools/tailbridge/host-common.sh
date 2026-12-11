@@ -2,6 +2,15 @@
 # Host commands require an explicit destination and a private configuration.
 tb_host_error() { tb_he_text=$(printf '%s' "$*" | LC_ALL=C tr '\000-\037\177' ' '); printf 'tailbridge host: %s\n' "$tb_he_text" >&2; return 1; }
 tb_host_quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+tb_host_cleanup() {
+    for tb_hc_child in "${TBH_SSH_PID:-}" "${TBH_OUT_PID:-}" "${TBH_ERR_PID:-}"; do
+        [ -n "$tb_hc_child" ] || continue
+        kill -TERM "$tb_hc_child" 2>/dev/null || :
+        kill -KILL "$tb_hc_child" 2>/dev/null || :
+        wait "$tb_hc_child" 2>/dev/null || :
+    done
+    rm -rf "$WORK"
+}
 tb_host_bounded() {
     tb_hb_limit=$1; shift
     for tb_hb_timeout in timeout gtimeout; do
@@ -159,7 +168,7 @@ tailbridge_host_dispatch() {
     tb_hd_command=${1:---help}; [ "$#" -eq 0 ] || shift
     case $tb_hd_command in -h|--help|help) tb_host_help; return 0;; esac
     WORK=$(mktemp -d "${TMPDIR:-/tmp}/tailbridge-host.XXXXXXXX") || return 1
-    trap 'rm -rf "$WORK"' EXIT
+    trap 'tb_host_cleanup' EXIT
     trap 'exit 130' INT; trap 'exit 143' TERM
     emit_helpers
     case $tb_hd_command in
