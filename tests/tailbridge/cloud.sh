@@ -431,5 +431,6 @@ check bounded-localapi-client t_bounded_status_process
 check ephemeral-option-and-idempotency t_ephemeral
 check control-relay-proxy-isolation-and-cleanup t_control_relay
 . "$KIT/cloud-extra.sh"
+. "$KIT/cloud-listeners.sh"
 printf '\n%s passed; %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -34,6 +34,8 @@ OPT_REGION=
 OPT_FALLBACK=
 OPT_CONTROL_RELAY=
 OPT_EPHEMERAL=
+OPT_HTTP_PROXY_LISTEN=
+OPT_SOCKS5_LISTEN=
 REQUIRE_SIGNATURE=0
 WORK=
 LOCKED=0
@@ -87,6 +89,9 @@ Commands: install (default), prepare, plan, repair, start, stop, up,
   --no-control-relay         remove that saved transport selection
   --ephemeral               memory-only node identity; auto-remove on shutdown
   --persistent-identity     durable node identity (default)
+  --http-proxy-listen ADDR   optional loopback HTTP proxy (HOST:PORT)
+  --socks5-listen ADDR       optional loopback SOCKS5 proxy (HOST:PORT)
+  --no-http-proxy / --no-socks5   disable a saved local listener
   --refresh-environment      recapture proxy/CA variables for daemon persistence
   --no-login                install/start only; no browser enrollment request
   --auth-timeout SECONDS     default 90; pending approval exits 2
@@ -135,6 +140,14 @@ while [ "$#" -gt 0 ]; do
         --no-control-relay) OPT_CONTROL_RELAY=off;shift;;
         --ephemeral) OPT_EPHEMERAL=true;shift;;
         --persistent-identity) OPT_EPHEMERAL=false;shift;;
+        --http-proxy-listen)
+            needarg "$@";case $2 in ''|off) die 'HTTP proxy listener needs a loopback address';; esac
+            OPT_HTTP_PROXY_LISTEN=$2;shift 2;;
+        --socks5-listen)
+            needarg "$@";case $2 in ''|off) die 'SOCKS5 listener needs a loopback address';; esac
+            OPT_SOCKS5_LISTEN=$2;shift 2;;
+        --no-http-proxy) OPT_HTTP_PROXY_LISTEN=off;shift;;
+        --no-socks5) OPT_SOCKS5_LISTEN=off;shift;;
         --require-signature) REQUIRE_SIGNATURE=1;shift;;
         --help|-h) usage;exit 0;;
         *) die "unknown argument: $1";;

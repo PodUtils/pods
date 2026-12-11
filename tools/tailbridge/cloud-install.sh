@@ -15,11 +15,23 @@ save_environment(){
         done
     fi
 }
+valid_loopback_listener(){
+    printf '%s\n' "$1" | awk '
+        NR==1 && /^(127\.0\.0\.1|localhost|\[::1\]):[0-9]+$/ {
+            port=$0;sub(/^.*:/,"",port);ok=(port+0>=1&&port+0<=65535)
+        }
+        END{exit !(NR==1&&ok)}'
+}
+check_listener_config(){
+    [ -z "$HTTP_PROXY_LISTEN" ] || valid_loopback_listener "$HTTP_PROXY_LISTEN" || die 'HTTP proxy listener must be loopback with a port from 1 to 65535'
+    [ -z "$SOCKS5_LISTEN" ] || valid_loopback_listener "$SOCKS5_LISTEN" || die 'SOCKS5 listener must be loopback with a port from 1 to 65535'
+}
 load_config(){
     HOSTNAME_SAVED=;TAGS=tag:cloud-agents;SSH_ENABLED=true;ACCEPT_DNS=false;EXIT_NODE=false
     WS_REGIONS=;PREFERRED_REGION=;WS_FALLBACK=off
     CONTROL_RELAY=
     EPHEMERAL=false
+    HTTP_PROXY_LISTEN=;SOCKS5_LISTEN=
     [ ! -f "$PREFIX/config.sh" ] || . "$PREFIX/config.sh"
 }
 write_config(){
@@ -39,6 +51,9 @@ write_config(){
     [ -z "$OPT_FALLBACK" ] || WS_FALLBACK=$OPT_FALLBACK
     [ -z "$OPT_EPHEMERAL" ] || EPHEMERAL=$OPT_EPHEMERAL
     case $OPT_CONTROL_RELAY in off) CONTROL_RELAY=;; '') :;; *) CONTROL_RELAY=$OPT_CONTROL_RELAY;; esac
+    case $OPT_HTTP_PROXY_LISTEN in off) HTTP_PROXY_LISTEN=;; '') :;; *) HTTP_PROXY_LISTEN=$OPT_HTTP_PROXY_LISTEN;; esac
+    case $OPT_SOCKS5_LISTEN in off) SOCKS5_LISTEN=;; '') :;; *) SOCKS5_LISTEN=$OPT_SOCKS5_LISTEN;; esac
+    check_listener_config
     if [ -n "$CONTROL_RELAY" ];then
         printf '%s\n' "$CONTROL_RELAY" | awk '/^https:\/\/[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]+)?(\/[A-Za-z0-9._\/-]*)?$/{ok=1}END{exit !ok}' || die 'control relay must be an HTTPS base URL with no credential, query or fragment'
     fi
@@ -53,7 +68,7 @@ write_config(){
     case $WS_FALLBACK in off) :;; on|auto) [ -n "$PREFERRED_REGION" ] || die 'DERP fallback needs a private preferred region';; *) die 'invalid fallback';; esac
     {
         wc_value=
-        for wc_key in HOSTNAME_SAVED TAGS SSH_ENABLED ACCEPT_DNS EXIT_NODE WS_REGIONS PREFERRED_REGION WS_FALLBACK CONTROL_RELAY EPHEMERAL;do
+        for wc_key in HOSTNAME_SAVED TAGS SSH_ENABLED ACCEPT_DNS EXIT_NODE WS_REGIONS PREFERRED_REGION WS_FALLBACK CONTROL_RELAY EPHEMERAL HTTP_PROXY_LISTEN SOCKS5_LISTEN;do
             eval 'wc_value=${'"$wc_key"'}'
             printf '%s=' "$wc_key";quote "$wc_value";printf '\n'
         done

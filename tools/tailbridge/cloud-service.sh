@@ -229,7 +229,9 @@ supervise(){
     trap '' HUP
     sp_delay=1
     while :;do
-        . "$PREFIX/config.sh"
+        [ -r "$PREFIX/config.sh" ] || die 'private node configuration is missing'
+        load_config
+        check_listener_config
         unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
         [ ! -f "$PREFIX/environment.sh" ] || . "$PREFIX/environment.sh"
         TS_FORCE_NOISE_443=true
@@ -243,9 +245,12 @@ supervise(){
         sp_start=$(uptime_seconds)
         sp_state=$PREFIX/state/tailscaled.state
         [ "$EPHEMERAL" != true ] || sp_state=mem:
-        "$PREFIX/releases/$sp_active/bin/tailscaled" --tun=userspace-networking \
+        set -- --tun=userspace-networking \
             "--socket=$PREFIX/run/ts.sock" "--state=$sp_state" \
-            "--statedir=$PREFIX/state" --no-logs-no-support &
+            "--statedir=$PREFIX/state" --no-logs-no-support
+        [ -z "$HTTP_PROXY_LISTEN" ] || set -- "$@" "--outbound-http-proxy-listen=$HTTP_PROXY_LISTEN"
+        [ -z "$SOCKS5_LISTEN" ] || set -- "$@" "--socks5-server=$SOCKS5_LISTEN"
+        "$PREFIX/releases/$sp_active/bin/tailscaled" "$@" &
         CHILD=$!;identity "$CHILD" > "$PREFIX/run/child" || :
         wait "$CHILD";sp_rc=$?;CHILD=;rm -f "$PREFIX/run/child"
         log "tailscaled exited ($sp_rc); retry in ${sp_delay}s"
