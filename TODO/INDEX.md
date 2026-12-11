@@ -34,15 +34,15 @@ is no XL: make two entries.
 
 ## Entries
 
-**9 entries: 5 open, 0 partial, 0 blocked, 4 done.**
+**10 entries: 5 open, 1 partial, 0 blocked, 4 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 4 | 0 | 0 | 3 | 7 |
+| P1 | 4 | 1 | 0 | 3 | 8 |
 | P2 | 1 | 0 | 0 | 1 | 2 |
 | P3 | 0 | 0 | 0 | 0 | 0 |
-| **All** | 5 | 0 | 0 | 4 | 9 |
+| **All** | 5 | 1 | 0 | 4 | 10 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -55,3 +55,4 @@ is no XL: make two entries.
 | [T-007](core.md) | P2 | S | M2 | feature | open | Integrity audit command pods verify --json for hashes, mode, exec mount and SELinux (GitHub #2) |
 | [T-008](tailbridge.md) | P1 | L | M1 | feature | done | Integrate the portable tailbridge script and skill |
 | [T-009](installer-hardening.md) | P1 | S | M0 | defect | done | Harden the vendored installer input and archive boundaries |
+| [T-010](beta-qa.md) | P1 | M | M3 | measurement | partial | Run independent tailbridge beta QA |

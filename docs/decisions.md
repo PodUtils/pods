@@ -9,6 +9,7 @@ the rules that apply to each session.
 
 | Date | Area | Ruling |
 | --- | --- | --- |
+| 2026-12-11 | Independent beta QA | Accept independent Dot QA and beta testers. Keep core implementation ownership in pods. Use GitHub issues for communication, or an explicitly selected tailbridge endpoint after it is available. |
 | 2026-12-11 | Tailbridge | Integrate both supplied bridge packages as one self-contained scripts/tailbridge and a portable skill. Retain all features and fallbacks. Keep patches until verified upstream releases replace them. Keep temporary machine records in an ignored ledger. The generated distribution script can exceed the source line limit; editable modules stay below 500 lines. |
 | 2026-11-05 | Static, C, Rust | "We use whatever is necessary, including C, zig, modern Rust, no backwards compat. Our users and clients do not care about building the tool, they care about downloading and using it. The only rule is: everything must be statically compiled." Edition 2024; MSRV is the stable Rust of the day matching `PodUtils/podcrates`. |
 | 2026-11-05 | File size | A source file has at most 500 lines. Split longer files. No allowlist. |

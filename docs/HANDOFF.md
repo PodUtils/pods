@@ -6,9 +6,12 @@
   exposes help, version and generated manuals. Installer command work
   remains in T-003 through T-007.
 - T-001, T-002, T-008 and T-009 are done. T-003 through T-007 remain open.
+- Independent beta QA is active in T-010. GitHub issues carry the brief,
+  reports, fixes and retest targets. Use tailbridge for coordination only
+  after its endpoint is explicitly selected.
 - Tailbridge is a self-contained script. Its skill, manual, platform
   guide, feature map and upstream contract are embedded.
-- Open GitHub issues #1 through #4 are mapped in TODO/issues.md and
+- Open GitHub issues #1 through #5 are mapped in TODO/issues.md and
   TODO/github.txt.
 - No pods release is published. Release and publish workflows have
   separate dry-run paths. Crates.io publication is disabled.
@@ -45,7 +48,7 @@
 
 ## Work order
 
-Continue T-003 in TODO/PROGRESS.md.
+Continue T-010 in TODO/PROGRESS.md. Then take T-003.
 The owner placed foundations and tailbridge before the remaining umbrella
 installer commands. No owner ruling blocks that work.
 
@@ -55,3 +58,6 @@ COORD-001 in GitHub #3 proposes the pods.lock schema to podinit. Shared
 parser acceptance is pending. Do not claim cross-project compatibility.
 Runtime shim issues and release-removal checks are in
 docs/tailbridge-upstream.md.
+COORD-003 in GitHub #5 requests independent beta QA at the immutable
+baseline. Keep implementation ownership here. Confirmed reports and
+immutable fix/retest targets use GitHub issues.
