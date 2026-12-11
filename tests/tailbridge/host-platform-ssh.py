@@ -3,6 +3,7 @@
 """Test the generated platform profile with OpenSSH on owned loopback only."""
 import os
 import pathlib
+import re
 import shutil
 import socket
 import subprocess
@@ -18,7 +19,7 @@ import pwd
 
 sshd = shutil.which("sshd") or "/usr/sbin/sshd"
 if os.geteuid() == 0 or not os.access(sshd, os.X_OK) or not shutil.which("ssh-keygen") or not shutil.which("ssh"):
-    print("SKIP real SSH fixture: an unprivileged account, sshd and ssh-keygen are required")
+    print("SKIP real SSH fixture: unprivileged OpenSSH client and server are required")
     sys.exit(0)
 
 tool = pathlib.Path(sys.argv[1]).resolve()
@@ -66,14 +67,14 @@ with tempfile.TemporaryDirectory(prefix="tb-ssh.") as work:
             assert "ControlPath none" in cfg and "StrictHostKeyChecking yes" in cfg
             assert (profile / "known_hosts").read_text().startswith("[127.0.0.1]:" + port + " ")
             errors = []
+            log = d / "sshd-fixture.log"
 
             def serve():
                 try:
                     sock, _ = listener.accept()
-                    with sock:
-                        # Never log keys, account names, ports or fingerprints.
+                    with sock, log.open("wb") as diagnostic:
                         subprocess.run([sshd, "-i", "-e", "-f", config], stdin=sock,
-                                       stdout=sock, stderr=subprocess.DEVNULL, timeout=12)
+                                       stdout=sock, stderr=diagnostic, timeout=12)
                 except (OSError, subprocess.TimeoutExpired) as error:
                     errors.append(type(error).__name__)
 
@@ -87,7 +88,23 @@ with tempfile.TemporaryDirectory(prefix="tb-ssh.") as work:
 
         payload = b"approved fixture message\nsecond line\n"
         ok = exchange("host.pub", payload)
-        assert ok.returncode == 19 and ok.stdout == b"delivered\n", "valid pinned SSH failed"
+        if ok.returncode != 19 or ok.stdout != b"delivered\n":
+            # Classify the private tool output. Never print its raw bytes.
+            detail = ((d / "sshd-fixture.log").read_bytes() + b"\n" + ok.stderr).lower()
+            classes = (
+                (b"account is locked|not allowed because account", "fixture account is locked"),
+                (b"no matching key exchange", "no matching key exchange"),
+                (rb"permission denied \(publickey", "publickey authentication refused"),
+                (b"setgroups|setresuid|setgid", "fixture process credential setup failed"),
+                (b"re-exec|reexec", "server re-exec failed"),
+                (b"bad ownership or modes", "private file ownership or mode refused"),
+                (b"host key verification failed|host identification has changed", "host key refused"),
+                (b"connection closed|connection reset", "connection closed"),
+                (b"session opened|accepted publickey", "publickey accepted"),
+            )
+            reasons = [label for pattern, label in classes if re.search(pattern, detail)]
+            raise AssertionError(f"valid pinned SSH failed (exit {ok.returncode}): "
+                                 + (", ".join(reasons) or "unclassified SSH result"))
         assert (d / "receipt").read_bytes() == payload
         bad = exchange("other.pub", b"must never arrive\n")
         assert bad.returncode == 255, "a wrong server key must fail"
