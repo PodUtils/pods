@@ -38,7 +38,7 @@ jobs:
         run: |
           sh scripts/check.sh
           sh .githooks/commit-msg --range --all
-          shellcheck -x --shell=sh scripts/check.sh scripts/check-static.sh scripts/check-install.sh scripts/install/*.sh .githooks/pre-push
+          shellcheck -x --shell=sh scripts/check.sh scripts/check-static.sh scripts/check-install.sh scripts/check-lab.sh scripts/lab-install.sh scripts/install/*.sh .githooks/pre-push
           python3 -I scripts/test-install-private.py
       - name: Static release and tests
         run: |

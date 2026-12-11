@@ -1,5 +1,6 @@
 [alias]
 todo = "run --quiet --locked -p pods-todo --"
+lab = "run --quiet --locked -p pods-lab --"
 
 [build]
 jobs = 4

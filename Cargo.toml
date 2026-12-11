@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/pods-cli", "crates/pods-core", "crates/pods-todo"]
+members = ["crates/pods-cli", "crates/pods-core", "crates/pods-lab", "crates/pods-todo"]
 default-members = ["crates/pods-cli"]
 
 [workspace.package]
@@ -19,6 +19,7 @@ crates-io = false
 pods-core = { path = "crates/pods-core", version = "0.1.0-beta.1" }
 pod-core = { git = "https://github.com/PodUtils/podcrates", tag = "v0.93.0", default-features = false }
 pod-manual = { git = "https://github.com/PodUtils/podcrates", tag = "v0.93.0" }
+pod-lab = { git = "https://github.com/PodUtils/podcrates", tag = "v0.93.0" }
 pod-todo = { git = "https://github.com/PodUtils/podcrates", tag = "v0.93.0" }
 
 [workspace.lints.rust]

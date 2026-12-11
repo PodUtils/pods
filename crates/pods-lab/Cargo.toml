@@ -1,0 +1,15 @@
+[package]
+name = "pods-lab"
+description = "Run pods checks in shared host-class profiles."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+pod-lab.workspace = true
+
+[lints]
+workspace = true
