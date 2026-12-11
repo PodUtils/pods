@@ -1,7 +1,8 @@
 # tailbridge verification
 
-The checks below use the pinned payloads and owned test resources. No
-tailnet policy, host route, firewall or existing remote service is changed.
+The checks below use the pinned payloads and owned test resources.
+Tailbridge changes no tailnet policy, host route, firewall or existing
+remote service. The test harness creates and removes its own container network.
 The private resource ledger is ignored by Git. Public records contain no
 test-node identifiers, login URLs or credentials.
 
@@ -23,7 +24,8 @@ signature failure, portable hashing, activation rollback, bounded clients,
 saved loopback proxy listeners, and explicit socket wrappers. The merged
 host suite passes 77 checks, 3 binary CONNECT cases, 2 streaming/cleanup
 cases and 10 GNU/BusyBox archive cases. Portable and generation checks
-pass. CI results remain part of the current integration check.
+pass. [Tailbridge CI](https://github.com/PodUtils/pods/actions/runs/48821630244)
+passes on Linux and Windows Git Bash.
 
 ## Live Linux observations
 
@@ -43,9 +45,17 @@ Stock Tailscale download, checksum verification and static ELF checks
 passed on Alpine. Its private daemon started and stopped as an ordinary
 user. OpenSSH 10.6p2 built from the release-note-checked source. All four
 clients passed static ELF checks. The resulting SSH client runs on Alpine.
+That same client completes live SSH from an Ubuntu container to the
+absent-passwd UID. All three pinned bridge payload binaries pass the
+static ELF checks.
 The final host profile passes shell execution as the absent-passwd UID,
 remote exit 17, and the doctor checks. HTTP and SOCKS5 listeners carry a
 64 KiB binary payload with matching SHA-256 values.
+
+Graceful stop removes both ephemeral nodes. Restart of an ephemeral
+daemon reaches NeedsLogin without retaining enrollment. Cleanup removes
+the persistent test device, all three remote containers, their network
+and staging directory. Both tailnets are checked after removal.
 
 ## Windows observations
 
@@ -76,8 +86,14 @@ Unavailable mount profiles return 125 before a payload runs. See
 ## Limits
 
 Real SSHFS/FUSE, systemd boot/logout, desktop clipboard access, and CPU
-targets other than x86_64 need target-specific proof. ARM64 has build and
-ELF-header proof; native CI execution is recorded separately. The provider
+targets beyond the tested lanes need target-specific proof. Native ARM64
+musl and Windows execution pass in
+[workspace CI](https://github.com/PodUtils/pods/actions/runs/48821630040).
+The [release dry run](https://github.com/PodUtils/pods/actions/runs/48822009782)
+builds static assets, checks the installer and builds both image targets.
+The [publish dry run](https://github.com/PodUtils/pods/actions/runs/48822016765)
+confirms that crates.io publication stays disabled. Tag signing and live
+publication are not run. The provider
 table is setup guidance, not a claim that every provider was tested.
 Offline independent publisher signature verification requires local
 trusted-root material and a configured verifier. Checksum-only live tests

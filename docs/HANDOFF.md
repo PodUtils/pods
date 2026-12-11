@@ -5,8 +5,7 @@
 - Rust workspace: pods-cli, pods-core, pods-todo and pods-lab. The CLI
   exposes help, version and generated manuals. Installer command work
   remains in T-003 through T-007.
-- T-002 and T-009 are done. T-001 awaits CI proof. T-008 awaits final
-  cleanup and CI proof.
+- T-001, T-002, T-008 and T-009 are done. T-003 through T-007 remain open.
 - Tailbridge is a self-contained script. Its skill, manual, platform
   guide, feature map and upstream contract are embedded.
 - Open GitHub issues #1 through #4 are mapped in TODO/issues.md and
@@ -46,7 +45,7 @@
 
 ## Work order
 
-Finish the partial entries in TODO/PROGRESS.md. Then continue T-003.
+Continue T-003 in TODO/PROGRESS.md.
 The owner placed foundations and tailbridge before the remaining umbrella
 installer commands. No owner ruling blocks that work.
 

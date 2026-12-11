@@ -7,7 +7,7 @@ Portable host access, private userspace networking, and release verification.
 **Milestone:** M1
 **Priority:** P1
 **Effort:** L
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -39,3 +39,16 @@ upstream reports in PodUtils/static-pkgs and PodUtils/podnet.
 sh tools/tailbridge/build.sh --check
 sh tests/tailbridge/test.sh
 ```
+
+## Done
+
+2026-12-11. `93acde1` integrates both kits with the feature map, explicit
+host profiles, portable skill/manuals, reviewed pins and retained fallback
+paths. CI 48821630244 passes. Isolated checks pass 51 cloud, 77 host,
+3 binary CONNECT, 2 streaming/cleanup and 10 archive cases. Live checks
+pass unknown-UID SSH, remote status, HTTP/SOCKS5 binary transfer, durable
+restart, memory-identity behavior and the explicit control relay.
+OpenSSH 10.6p2 builds statically and passes live cross-distribution SSH.
+All remote test resources are removed. Both tailnets are checked. The
+ignored ledger records resource ownership and cleanup. Upstream shim
+issues and removal checks remain documented.

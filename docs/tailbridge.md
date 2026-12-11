@@ -80,6 +80,10 @@ needs another browser approval after a daemon restart or binary update.
 An unchanged install preserves the running daemon. `--no-login` installs
 and starts it without claiming that enrollment completed.
 
+A controller or saved-configuration change can restart the daemon even
+when binary pins stay the same. An ephemeral node then needs a new browser
+approval or an explicitly delegated auth-key workflow.
+
 `--persistence auto` uses a usable systemd manager or the detached shell
 supervisor. `required` requires systemd. `none` selects the detached
 supervisor. User service survival after logout can require administrator

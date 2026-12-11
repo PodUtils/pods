@@ -8,7 +8,7 @@ Workspace setup, build tooling, CI gates and initial design documents for
 **Milestone:** M0
 **Priority:** P1
 **Effort:** M
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -45,6 +45,16 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
 cargo todo check
 ```
+
+## Done
+
+2026-12-11. `93acde1` provides the four-member Rust workspace, tagged
+shared dependencies, native/static checks, strict shared labs, offline
+installer, and separate release/publish workflows. GitHub CI
+48821630040 passes Windows and both native musl target lanes. Release
+dry run 48822009782 passes assets and image builds. Publish dry run
+48822016765 confirms disabled publication. Local format, clippy, five
+Rust tests, static ELF checks, installer checks and blind QA pass.
 
 # T-002: Write CLI, pods.lock schema and binary-name design document
 
