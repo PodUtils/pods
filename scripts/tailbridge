@@ -1765,7 +1765,23 @@ WRAPPER
                 *)
                     printf '%s\n' 'IFS= read -r active < "$base/active" || exit 1' 'case $active in *[!0-9a-f]*|"") exit 1;; esac' '[ "${#active}" -eq 64 ] || exit 1'
                     case $ww_name in
-                        tailscale) printf '%s\n' 'exec "$base/releases/$active/bin/tailscale" "--socket=$base/run/ts.sock" "$@"';;
+                        tailscale)
+                            cat <<'TSWRAPPER'
+socket_override=0
+for socket_arg do
+    case $socket_arg in
+        --socket|--socket=*) socket_override=1;break;;
+        --) break;;
+        -*) :;;
+        *) break;;
+    esac
+done
+if [ "$socket_override" -eq 1 ];then
+    exec "$base/releases/$active/bin/tailscale" "$@"
+fi
+exec "$base/releases/$active/bin/tailscale" "--socket=$base/run/ts.sock" "$@"
+TSWRAPPER
+                            ;;
                         podnet) printf '%s\n' 'exec "$base/releases/$active/bin/podnet" "$@"';;
                         tailnet-exec) printf '%s\n' 'exec "$base/releases/$active/bin/podnet" pod -x "tailscale:$base/run/ts.sock" -- "$@"';;
                     esac;;

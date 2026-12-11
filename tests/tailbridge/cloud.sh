@@ -105,6 +105,9 @@ if [ "$kind" = podnet ] && [ "${1:-}" = stop ];then
     printf stopped > "$PODNET_RUN_DIR/stopped";exit 0
 fi
 if [ "$kind" = podnet ];then printf '%s\n' "$*";exit 0;fi
+if [ "$kind" = tailscale ] && [ -n "${MOCK_TAILSCALE_ARGV:-}" ];then
+    printf '%s\n' "$@" > "$MOCK_TAILSCALE_ARGV";exit 0
+fi
 socket=
 for arg do case $arg in --socket=*) socket=${arg#--socket=};; esac;done
 base=${socket%/*}
@@ -432,5 +435,6 @@ check ephemeral-option-and-idempotency t_ephemeral
 check control-relay-proxy-isolation-and-cleanup t_control_relay
 . "$KIT/cloud-extra.sh"
 . "$KIT/cloud-listeners.sh"
+. "$KIT/cloud-wrappers.sh"
 printf '\n%s passed; %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
