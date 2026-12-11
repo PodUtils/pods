@@ -41,6 +41,7 @@ jobs:
           export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           python3 -I scripts/release-assets.py
           sh scripts/check-install.sh
+          python3 -I scripts/test-bundle.py
           (cd dist && sha256sum --check SHA256SUMS)
       - name: Release conditions
         if: github.ref_type == 'tag'

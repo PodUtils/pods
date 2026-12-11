@@ -24,7 +24,7 @@ inst_proxy() {
         if [ -z "$inst_v" ] || [ "$inst_v" = "$inst_seen" ]; then continue; fi
         inst_seen=$inst_v
         # The credential of the proxy is not shown.
-        inst_say "proxy: $(printf '%s' "$inst_v" | sed 's#^\([A-Za-z0-9+.-]*://\)[^@/]*@#\1#')"
+        inst_say "proxy: $(inst_url_label "$inst_v")"
     done
 }
 
@@ -33,13 +33,17 @@ inst_proxy() {
 inst_detect_downloader() {
     inst_dl='' inst_bbwget=''
     inst_v=$(inst_knob DOWNLOADER)
-    for inst_t in ${inst_v:-curl wget python3 busybox}; do
+    inst_private=$(inst_knob MIRROR)
+    inst_safe_tools=''
+    case $inst_private in *@* | *\?* | *\#*) inst_safe_tools='curl wget python3' ;; esac
+    for inst_t in ${inst_v:-curl wget python3 busybox} $inst_safe_tools; do
         case $inst_t in
             curl) inst_have curl || continue ;;
             wget)
                 inst_have wget || continue
                 if wget --help 2>&1 | grep -q BusyBox; then
                     [ -n "$inst_v" ] || continue
+                    [ -z "$inst_safe_tools" ] || continue
                     inst_t=busybox inst_bbwget=wget
                 else
                     inst_wget_opts=''
@@ -48,6 +52,7 @@ inst_detect_downloader() {
                 ;;
             python3) python3 -I -c 'import urllib.request' > /dev/null 2>&1 || continue ;;
             busybox)
+                [ -z "$inst_safe_tools" ] || continue
                 if busybox wget --help > /dev/null 2>&1; then
                     inst_bbwget='busybox wget'
                 elif inst_have wget && wget --help 2>&1 | grep -q BusyBox; then
@@ -56,13 +61,14 @@ inst_detect_downloader() {
                     continue
                 fi
                 ;;
-            *) inst_usage_die "${INST_ENV}_DOWNLOADER=$inst_t: give curl, wget, python3 or busybox" ;;
+            *) inst_usage_die "${INST_ENV}_DOWNLOADER: give curl, wget, python3 or busybox" ;;
         esac
         inst_dl=$inst_t
         break
     done
     if [ -z "$inst_dl" ]; then
-        [ -z "$inst_v" ] || inst_die "${INST_ENV}_DOWNLOADER=$inst_v: the tool is not usable on this host"
+        [ -z "$inst_safe_tools" ] || inst_die 'the mirror needs a downloader with private URL input: install curl, GNU wget or python3'
+        [ -z "$inst_v" ] || inst_die "${INST_ENV}_DOWNLOADER: the tool is not usable on this host"
         inst_die "no downloader: install curl, wget or python3, or give --offline FILE"
     fi
     [ "$inst_dl" != busybox ] ||
@@ -73,26 +79,59 @@ inst_detect_downloader() {
 # shellcheck disable=SC2086 # inst_wget_opts and inst_bbwget are lists of words.
 inst_fetch() {
     case $1 in
-        file://*) inst_wait cp "${1#file://}" "$2"; return ;;
+        file://*) inst_wait cp "${1#file://}" "$2" 2> /dev/null; return ;;
         https://*) inst_p='=https' ;;
         *) inst_p='=http,https' ;;
     esac
     case $inst_dl in
-        curl) inst_wait curl -q -fsSL --proto "$inst_p" --proto-redir "$inst_p" --retry 3 --connect-timeout 30 -o "$2" "$1" ;;
-        wget) inst_wait wget $inst_wget_opts -q -t 3 -T 60 -O "$2" "$1" ;;
+        curl)
+            printf 'url = "%s"\n' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')" |
+                inst_wait_input curl -q -fsSL --proto "$inst_p" --proto-redir "$inst_p" --retry 3 --connect-timeout 30 -o "$2" --config -
+            ;;
+        wget) printf '%s\n' "$1" | inst_wait_input wget $inst_wget_opts -q -t 3 -T 60 -O "$2" --input-file=- ;;
         busybox) inst_wait $inst_bbwget -q -O "$2" "$1" ;;
         python3)
-            inst_wait python3 -I -c 'import shutil, sys, urllib.request
-with urllib.request.urlopen(sys.argv[1], timeout=60) as r, open(sys.argv[2], "wb") as f:
-    shutil.copyfileobj(r, f)' "$1" "$2" 2> /dev/null
+            printf '%s' "$1" | inst_wait_input python3 -I -c 'import shutil, sys, urllib.request
+with urllib.request.urlopen(sys.stdin.read(), timeout=60) as r, open(sys.argv[1], "wb") as f:
+    shutil.copyfileobj(r, f)' "$2"
             ;;
-    esac 2> "$2.err"
+    esac 2> /dev/null
     inst_rc=$?
-    # The reason of the downloader, in printable ASCII: curl of Windows
-    # ends each line with a CR.
-    [ ! -s "$2.err" ] || tr -cd '\n -~' < "$2.err" >&2
-    rm -f "$2.err"
     return "$inst_rc"
+}
+
+# Keep URLs off process arguments and out of temporary files.
+inst_wait_input() {
+    exec 3<&0
+    "$@" <&3 3<&- &
+    inst_child=$!
+    wait "$inst_child"
+    inst_rc=$?
+    inst_child=''
+    exec 3<&-
+    return "$inst_rc"
+}
+
+inst_url_label() {
+    case $1 in
+        file://*) printf '%s' 'local mirror' ;;
+        *://*)
+            inst_label_scheme=${1%%://*}
+            inst_label_host=${1#*://}
+            inst_label_host=${inst_label_host%%/*}
+            inst_label_host=${inst_label_host%%\?*}
+            inst_label_host=${inst_label_host%%\#*}
+            inst_label_host=${inst_label_host##*@}
+            printf '%s://%s' "$inst_label_scheme" "$inst_label_host"
+            ;;
+        *) printf '%s' 'configured mirror' ;;
+    esac
+}
+
+inst_check_mirror() {
+    inst_mirror=$(inst_knob MIRROR)
+    inst_plain=$(printf '%s' "$inst_mirror" | LC_ALL=C tr -cd ' -~')
+    [ "$inst_mirror" = "$inst_plain" ] || inst_die 'MIRROR has control or non-ASCII bytes: use an encoded URL'
 }
 
 # The URL of ASSET: NAME_MIRROR/ASSET, else the release of INST_REPO.
@@ -138,22 +177,21 @@ inst_signature() {
         return 0
     fi
     if [ "${1:-}" = dry ]; then
-        inst_say "dry run: $(inst_url SHA256SUMS) and its signature, checked with $inst_cosign for $(inst_signer)"
+        inst_say "dry run: SHA256SUMS and its signature from $(inst_url_label "$(inst_url SHA256SUMS)"), checked with $inst_cosign for $(inst_signer)"
         return 0
     fi
     for inst_f in SHA256SUMS SHA256SUMS.sigstore.json; do
         inst_v=$(inst_url "$inst_f")
         inst_fetch "$inst_v" "$inst_tmp.$inst_f" ||
-            inst_die "$inst_f: the download from $inst_v failed ($inst_dl); no file was changed. With cosign there, the signature is necessary: give ${INST_ENV}_COSIGN=none to install with the pins of this installer alone"
+            inst_die "$inst_f: the download from $(inst_url_label "$inst_v") failed ($inst_dl); no file was changed. With cosign there, the signature is necessary: give ${INST_ENV}_COSIGN=none to install with the pins of this installer alone"
     done
     # cosign keeps its trust root in TUF_ROOT, else in ~/.sigstore: the
     # install writes no file outside the prefix.
     export TUF_ROOT="${TUF_ROOT:-$inst_tmp.tuf}"
     inst_wait "$inst_cosign" verify-blob --bundle "$inst_tmp.SHA256SUMS.sigstore.json" \
         --certificate-identity "$(inst_signer)" --certificate-oidc-issuer "$inst_issuer" \
-        "$inst_tmp.SHA256SUMS" > "$inst_tmp.cosign.log" 2>&1 || {
-        tail -n 5 "$inst_tmp.cosign.log" | tr -cd '\n -~' | sed 's/^/    /' >&2
-        inst_die "the cosign signature of SHA256SUMS is not valid for $(inst_signer) (the lines above are the output of $inst_cosign); no file was changed"
+        "$inst_tmp.SHA256SUMS" > /dev/null 2>&1 || {
+        inst_die "the cosign signature of SHA256SUMS is not valid for $(inst_signer); no file was changed"
     }
     while read -r _ inst_a _; do
         [ -n "$inst_a" ] || continue

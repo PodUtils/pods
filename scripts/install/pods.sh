@@ -14,6 +14,8 @@ INST_TARGETS=""
 . "$(dirname "$0")/core.sh"
 # shellcheck source=scripts/install/core-net.sh
 . "$(dirname "$0")/core-net.sh"
+# shellcheck source=scripts/install/core-bundle.sh
+. "$(dirname "$0")/core-bundle.sh"
 # END CORE
 
 inst_selfcheck() {

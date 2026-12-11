@@ -20,10 +20,11 @@
 inst_stamped=${INST_VERSION:+1}
 
 inst_tag() { printf '%s-install' "$INST_NAME"; }
-inst_say() { printf '%s: %s\n' "$(inst_tag)" "$*"; }
-inst_warn() { printf '%s: warning: %s\n' "$(inst_tag)" "$*" >&2; }
-inst_die() { printf '%s: error: %s\n' "$(inst_tag)" "$*" >&2; exit 1; }
-inst_usage_die() { printf '%s: error: %s; give --help for the options\n' "$(inst_tag)" "$*" >&2; exit 2; }
+inst_clean() { printf '%s' "$*" | LC_ALL=C tr -c ' -~' ' '; }
+inst_say() { printf '%s: %s\n' "$(inst_tag)" "$(inst_clean "$*")"; }
+inst_warn() { printf '%s: warning: %s\n' "$(inst_tag)" "$(inst_clean "$*")" >&2; }
+inst_die() { printf '%s: error: %s\n' "$(inst_tag)" "$(inst_clean "$*")" >&2; exit 1; }
+inst_usage_die() { printf '%s: error: %s; give --help for the options\n' "$(inst_tag)" "$(inst_clean "$*")" >&2; exit 2; }
 inst_have() { command -v "$1" > /dev/null 2>&1; }
 # The value of the variable INST_ENV_NAME (for example PODLAB_MIRROR).
 inst_knob() { eval "printf '%s' \"\${${INST_ENV}_$1:-}\""; }
@@ -133,6 +134,7 @@ inst_detect_target() {
     esac
     inst_v=$(inst_knob TARGET)
     if [ -n "$inst_v" ]; then
+        case $inst_v in *[!A-Za-z0-9_-]*) inst_die 'TARGET is not a target triple: use letters, digits, underscores and hyphens' ;; esac
         inst_target=$inst_v
         case $inst_target in *windows*) inst_exe=.exe ;; *) inst_exe='' ;; esac
     fi
@@ -292,20 +294,6 @@ inst_check_space() {
         inst_die "$inst_prefix has $inst_free KiB free; the install needs $1 KiB. Free space there, or give --prefix DIR on a file system with more space (the install writes no file outside the prefix)"
 }
 
-# The bundle of --offline, unpacked into the prefix once.
-inst_bundle() {
-    [ -z "${inst_bdir:-}" ] || return 0
-    [ ! -d "$inst_offline" ] || { inst_bdir=$inst_offline && return 0; }
-    [ -f "$inst_offline" ] || inst_die "$inst_offline: no such file: give --offline FILE with the bundle of a release"
-    { inst_have gzip && inst_have tar; } || inst_die "no gzip or no tar: install them, or give --offline DIR with an unpacked bundle"
-    inst_v=$(gzip -dc < "$inst_offline" 2> /dev/null | wc -c | tr -d ' ')
-    inst_check_space $((inst_v / 1024 + inst_need))
-    mkdir "$inst_tmp.bundle" || inst_die "cannot make $inst_tmp.bundle"
-    gzip -dc < "$inst_offline" | (cd "$inst_tmp.bundle" && tar -xf -) ||
-        inst_die "$inst_offline: not a bundle (.tar.gz): the unpack failed"
-    inst_bdir=$inst_tmp.bundle
-}
-
 # Get ASSET to FILE (a temporary name in the prefix), and check its pin.
 # shellcheck disable=SC2154 # core-net.sh sets inst_dl.
 inst_get() {
@@ -318,10 +306,10 @@ inst_get() {
         inst_wait cp "$inst_f" "$2" || inst_die "$1: cannot copy it from the bundle"
     else
         inst_v=$(inst_url "$1")
-        inst_say "download $1"
+        inst_say "download $1 from $(inst_url_label "$inst_v")"
         inst_fetch "$inst_v" "$2" || {
             rm -f "$2"
-            inst_die "$1: the download from $inst_v failed ($inst_dl)"
+            inst_die "$1: the download from $(inst_url_label "$inst_v") failed ($inst_dl)"
         }
     fi
     inst_v=$(inst_sha256 "$2")
@@ -391,12 +379,13 @@ inst_main() {
     inst_say "$INST_NAME $INST_VERSION for $inst_target into $inst_prefix"
     case $inst_plan_text in *" get
 "*) inst_todo=1 ;; *) inst_todo=0 ;; esac
-    [ "$inst_dry" = 1 ] || inst_check_prefix
+    inst_check_mirror
     if [ "$inst_todo" = 1 ] && [ -z "$inst_offline" ]; then
         inst_proxy
         inst_detect_downloader
         inst_say "downloader: $inst_dl"
     fi
+    [ "$inst_dry" = 1 ] || inst_check_prefix
     if [ "$inst_dry" = 1 ]; then
         [ "$inst_todo" = 0 ] || inst_signature dry
         while read -r inst_n inst_a inst_s; do
@@ -406,7 +395,7 @@ inst_main() {
             elif [ -n "$inst_offline" ]; then
                 inst_say "dry run: $inst_a from the bundle $inst_offline to $inst_prefix/$inst_n"
             else
-                inst_say "dry run: $(inst_url "$inst_a") to $inst_prefix/$inst_n"
+                inst_say "dry run: $inst_a from $(inst_url_label "$(inst_url "$inst_a")") to $inst_prefix/$inst_n"
             fi
         done << EOF
 $inst_plan_text

@@ -35,7 +35,7 @@ END = "# END PINS"
 CORE_BEGIN = "# BEGIN CORE (scripts/install/pins.py puts scripts/install/core.sh here)"
 CORE_END = "# END CORE"
 # The files of the core, in the order of their include.
-CORE = [Path(__file__).resolve().parent / n for n in ("core.sh", "core-net.sh")]
+CORE = [Path(__file__).resolve().parent / n for n in ("core.sh", "core-net.sh", "core-bundle.sh")]
 VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$")
 TARGET = re.compile(r"-((?:x86_64|aarch64|armv7|arm|i686|riscv64gc|powerpc64le|loongarch64)-[a-z0-9_-]+?)(?:\.exe)?$")
 NAME = re.compile(r"^[A-Za-z0-9._+-]+$")
@@ -210,7 +210,10 @@ def main(argv: list[str]) -> int:
     commands = {"stamp": stamp, "check": check, "sums": sums, "bundle": bundle}
     if not argv or argv[0] not in commands:
         return usage()
-    return commands[argv[0]](argv[1:])
+    try:
+        return commands[argv[0]](argv[1:])
+    except (OSError, ValueError) as error:
+        return fault(" ".join(str(error).split()))
 
 
 if __name__ == "__main__":
