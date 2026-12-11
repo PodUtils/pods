@@ -85,7 +85,9 @@ sh "$TAILBRIDGE" host setup \
 For own transport, pass the selected private node's `--socket` and client
 path when needed. For a provider VPN, use platform transport. Add an
 explicit CONNECT proxy only when the provider requires and authorizes it.
-Do not start another daemon for a provider-owned VPN.
+Do not start another daemon for a provider-owned VPN. Pass `--port PORT`
+for a nondefault SSH service. Platform SSH can work without Unix sockets.
+It still needs an already permitted route to the selected server.
 
 Use Linux Tailscale SSH only when the destination supports it. Prefer
 trusted peer keys or an explicit trusted-key file. First-use trust needs

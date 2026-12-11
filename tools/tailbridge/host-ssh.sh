@@ -19,6 +19,17 @@ tb_host_peer_keys() {
         $1~/^\/Peer\/[^/]+\/sshHostKeys\/[0-9]+$/ {split($1,a,"/");keys[a[3]]=keys[a[3]] $3 "\n"}
         END {for(p in peer)printf "%s", keys[p]}' "$WORK/status.tsv"
 }
+tb_host_can_mux() {
+    [ "$TBH_MUX" = auto ] && command -v python3 >/dev/null 2>&1 || return 1
+    # OpenSSH appends a temporary suffix before it renames the control socket.
+    # The probe needs no connection, listener, daemon or external module.
+    python3 -I -c '
+import os, socket, sys, tempfile
+with tempfile.TemporaryDirectory(dir=sys.argv[1], prefix=".mux.") as d:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.bind(os.path.join(d, "x" * 40))
+' "$TBH_PREFIX" >/dev/null 2>&1
+}
 tb_host_setup() {
     if [ "${tb_hd_command:-setup}" = up ] && [ "${BRIDGE_MODE:-on}" != on ]; then
         printf '%s\n' 'tailbridge host: disabled by BRIDGE_MODE'; return 0
@@ -27,6 +38,10 @@ tb_host_setup() {
     tb_host_path "$TBH_PREFIX" || { tb_host_error 'prefix must be an absolute safe path'; return 2; }
     tb_host_safe "$TBH_TARGET" && tb_host_safe "$TBH_USER" || { tb_host_error 'select a valid target and user'; return 2; }
     case $TBH_TARGET$TBH_USER in -*|*%*|*@*) tb_host_error 'invalid host or user'; return 2;; esac
+    case $TBH_PORT in ''|0*|??????*|*[!0-9]*) tb_host_error 'invalid SSH port'; return 2;; esac
+    [ "$TBH_PORT" -le 65535 ] || { tb_host_error 'invalid SSH port'; return 2; }
+    tb_hs_pin_host=$TBH_TARGET
+    [ "$TBH_PORT" = 22 ] || tb_hs_pin_host="[$TBH_TARGET]:$TBH_PORT"
     case $TBH_TRANSPORT in own|platform) :;; *) tb_host_error 'invalid transport'; return 2;; esac
     case $TBH_AUTH in key|tailscale) :;; *) tb_host_error 'invalid SSH authentication'; return 2;; esac
     case $TBH_HEALTH:$TBH_ACCEPT_ROUTES in 0:false|0:true|1:false|1:true) :;; *) tb_host_error 'invalid health or route setting'; return 2;; esac
@@ -71,15 +86,15 @@ tb_host_setup() {
     : > "$WORK/known_hosts"
     if [ -n "$TBH_HOSTKEY" ]; then
         tb_hs_hostkey=$(tb_host_public_key "$TBH_HOSTKEY") || { tb_host_error 'host key file is invalid'; return 2; }
-        printf '%s %s\n' "$TBH_TARGET" "$tb_hs_hostkey" > "$WORK/known_hosts"
+        printf '%s %s\n' "$tb_hs_pin_host" "$tb_hs_hostkey" > "$WORK/known_hosts"
     elif [ -n "${BRIDGE_SSH_HOSTKEY:-}" ]; then
         printf '%s\n' "$BRIDGE_SSH_HOSTKEY" > "$WORK/public-key"
         tb_hs_hostkey=$(tb_host_public_key "$WORK/public-key") || { tb_host_error 'BRIDGE_SSH_HOSTKEY is invalid'; return 2; }
-        printf '%s %s\n' "$TBH_TARGET" "$tb_hs_hostkey" > "$WORK/known_hosts"
+        printf '%s %s\n' "$tb_hs_pin_host" "$tb_hs_hostkey" > "$WORK/known_hosts"
     elif [ "$TBH_AUTH" = tailscale ] && [ "$TBH_TRANSPORT" = own ]; then
         tb_host_peer_keys > "$WORK/peer-keys" || :
         while IFS= read -r tb_hs_k; do
-            [ -z "$tb_hs_k" ] || printf '%s %s\n' "$TBH_TARGET" "$tb_hs_k"
+            [ -z "$tb_hs_k" ] || printf '%s %s\n' "$tb_hs_pin_host" "$tb_hs_k"
         done < "$WORK/peer-keys" > "$WORK/known_hosts"
     fi
     tb_hs_strict=yes
@@ -102,11 +117,11 @@ tb_host_setup() {
         "$TBH_SSH" -Q key 2>/dev/null | tr -d '\r' | grep -qxF "$tb_hs_alg" || { tb_host_error 'SSH client does not support the host key type'; return 1; }
     fi
     {
-        printf 'Host host\n    HostName %s\n    User %s\n' "$TBH_TARGET" "$TBH_USER"
+        printf 'Host host\n    HostName %s\n    Port %s\n    User %s\n' "$TBH_TARGET" "$TBH_PORT" "$TBH_USER"
         printf '    BatchMode yes\n    IdentitiesOnly yes\n    ConnectTimeout 20\n'
-        printf '    UserKnownHostsFile %s/known_hosts\n    StrictHostKeyChecking %s\n' "$TBH_PREFIX" "$tb_hs_strict"
+        printf '    GlobalKnownHostsFile none\n    UpdateHostKeys no\n    UserKnownHostsFile %s/known_hosts\n    StrictHostKeyChecking %s\n' "$TBH_PREFIX" "$tb_hs_strict"
         if [ "$TBH_AUTH" = key ]; then
-            printf '    IdentityFile %s/ssh_key\n    HostKeyAlgorithms %s\n' "$TBH_PREFIX" "$tb_hs_alg"
+            printf '    IdentityAgent none\n    IdentityFile %s/ssh_key\n    HostKeyAlgorithms %s\n' "$TBH_PREFIX" "$tb_hs_alg"
             tb_hs_user_alg=$(awk 'NR==1{print $1}' "$WORK/user-key")
             [ "$tb_hs_user_alg" = ssh-rsa ] || printf '    PubkeyAcceptedAlgorithms %s\n' "$tb_hs_user_alg"
         else printf '    PubkeyAuthentication no\n'; fi
@@ -114,13 +129,25 @@ tb_host_setup() {
             [ "$TBH_AUTH" = key ] || tb_hs_kex=^$tb_hs_kex
             printf '    KexAlgorithms %s\n' "$tb_hs_kex"
         fi
-        printf '    ServerAliveInterval 30\n    ControlMaster auto\n    ControlPath %s/cm-%%C\n    ControlPersist 10m\n' "$TBH_PREFIX"
+        printf '    ServerAliveInterval 30\n'
         if [ "$TBH_TRANSPORT" = own ]; then
             printf '    ProxyCommand '; tb_host_quote "$TBH_TS"; printf ' '; tb_host_quote "--socket=$TBH_SOCKET"; printf ' nc %%h %%p\n'
         elif [ -n "$TBH_PROXY" ]; then
             printf '    ProxyCommand sh '; tb_host_quote "$0"; printf ' host http-connect '; tb_host_quote "$TBH_PROXY"; printf ' %%h %%p\n'
         fi
     } > "$WORK/ssh_config"
+    if tb_host_can_mux; then
+        # Do not reuse an authenticated session after the route or trusted keys change.
+        cat "$WORK/ssh_config" "$WORK/known_hosts" > "$WORK/mux-id" || return 1
+        if [ "$TBH_AUTH" = key ]; then cat "$WORK/user-key" >> "$WORK/mux-id" || return 1; fi
+        tb_hs_mux=$(tb_host_hash "$WORK/mux-id") || return 1
+        case $tb_hs_mux in ''|*[!0-9a-f]*) tb_host_error 'invalid connection hash'; return 1;; esac
+        [ "${#tb_hs_mux}" -eq 64 ] || return 1
+        tb_hs_mux=$(printf '%.32s' "$tb_hs_mux")
+        printf '    ControlMaster auto\n    ControlPath %s/cm-%s\n    ControlPersist 10m\n' "$TBH_PREFIX" "$tb_hs_mux" >> "$WORK/ssh_config"
+    else
+        printf '    ControlMaster no\n    ControlPath none\n    ControlPersist no\n' >> "$WORK/ssh_config"
+    fi
     "$TBH_SSH" -G -F "$WORK/ssh_config" host >/dev/null 2>&1 || { tb_host_error 'SSH client rejected the generated configuration'; return 1; }
     for tb_hs_f in known_hosts ssh_config; do cp "$WORK/$tb_hs_f" "$TBH_PREFIX/$tb_hs_f.new" && mv "$TBH_PREFIX/$tb_hs_f.new" "$TBH_PREFIX/$tb_hs_f" || return 1; done
     if [ "$TBH_AUTH" = key ]; then cp "$WORK/ssh_key" "$TBH_PREFIX/ssh_key.new" && mv "$TBH_PREFIX/ssh_key.new" "$TBH_PREFIX/ssh_key" || return 1

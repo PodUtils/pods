@@ -154,7 +154,7 @@ tb_host_doctor() {
         printf 'ok ssh: login in %s seconds\n' "$(( $(date +%s) - tb_hd_start ))"
     else printf '%s\n' 'FAIL ssh: check server, account, host key and tailnet rule'; tb_hd_failed=1; fi
     if [ -f "$TBH_PREFIX/known_hosts" ] && grep -q ' ssh-mldsa' "$TBH_PREFIX/known_hosts" && [ "$TBH_TRANSPORT" = own ]; then
-        tb_host_bounded 8 "$TBH_TS" "--socket=$TBH_SOCKET" nc "$TBH_TARGET" 22 < /dev/null > "$WORK/banner" 2>/dev/null || :
+        tb_host_bounded 8 "$TBH_TS" "--socket=$TBH_SOCKET" nc "$TBH_TARGET" "$TBH_PORT" < /dev/null > "$WORK/banner" 2>/dev/null || :
         "$TBH_SSH" -V < /dev/null > "$WORK/client-version" 2>&1 || :
         tb_hd_server=$(sed -nE 's/.*OpenSSH_(for_Windows_)?([0-9]+\.[0-9]+).*/\2/p' "$WORK/banner" | head -n1)
         tb_hd_client=$(sed -nE 's/.*OpenSSH_(for_Windows_)?([0-9]+\.[0-9]+).*/\2/p' "$WORK/client-version" | head -n1)

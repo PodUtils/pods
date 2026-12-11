@@ -68,6 +68,24 @@ expect 2 sh "$TOOL" host setup --target 'bad target' --user task
 expect 2 sh "$TOOL" host setup --target target --user task --unknown value
 expect 2 setup_key --transport invalid
 expect 2 setup_key --connect-proxy 'bad:0'
+for bad_port in 0 022 65536 123456 -1 '22 2'; do expect 2 setup_key --port "$bad_port"; done
+expect 0 setup_key --target ::1 --port 2222 --no-ssh-mux
+grep -qxF '[::1]:2222 ssh-ed25519 Zml4dHVyZQ==' "$TAILBRIDGE_HOST_PREFIX/known_hosts"
+grep -qx '    ControlPath none' "$TAILBRIDGE_HOST_PREFIX/ssh_config"
+grep -qx '    Port 2222' "$TAILBRIDGE_HOST_PREFIX/ssh_config"
+COUNT=$((COUNT+3))
+# Exercise the supported-socket config on hosts that forbid AF_UNIX.
+mkdir "$TEST/probe-bin"
+printf '%s\n' '#!/bin/sh' '[ "$1" = -I ]' > "$TEST/probe-bin/python3"
+chmod 755 "$TEST/probe-bin/python3"
+expect 0 env PATH="$TEST/probe-bin:$PATH" sh "$TOOL" host setup --transport platform --target target --user task --key-file "$TEST/key" --host-key-file "$TEST/host.pub"
+tb_mux_a=$(sed -n 's/^    ControlPath //p' "$TAILBRIDGE_HOST_PREFIX/ssh_config")
+case $tb_mux_a in "$TAILBRIDGE_HOST_PREFIX"/cm-*) :;; *) exit 1;; esac
+printf '%s\n' 'ssh-ed25519 b3RoZXI=' > "$TEST/other.pub"
+expect 0 env PATH="$TEST/probe-bin:$PATH" sh "$TOOL" host setup --transport platform --target target --user task --key-file "$TEST/key" --host-key-file "$TEST/other.pub"
+tb_mux_b=$(sed -n 's/^    ControlPath //p' "$TAILBRIDGE_HOST_PREFIX/ssh_config")
+[ "$tb_mux_a" != "$tb_mux_b" ]
+COUNT=$((COUNT+2))
 expect 0 setup_key
 grep -q 'StrictHostKeyChecking yes' "$TAILBRIDGE_HOST_PREFIX/ssh_config"
 grep -q 'KexAlgorithms mlkem' "$TAILBRIDGE_HOST_PREFIX/ssh_config"
@@ -80,6 +98,31 @@ cp "$TAILBRIDGE_HOST_PREFIX/ssh_config" "$TEST/external-config"
 expect 0 env TAILBRIDGE_HOST_PREFIX="$TEST/no-profile" BRIDGE_SSH_CONFIG="$TEST/external-config" sh "$TOOL" host sh 'true'
 chmod 644 "$TEST/external-config"
 expect 1 env TAILBRIDGE_HOST_PREFIX="$TEST/no-profile" BRIDGE_SSH_CONFIG="$TEST/external-config" sh "$TOOL" host sh 'true'
+# Validate each permission class. A root-owned sticky temporary ancestor is valid.
+for mode in 610 620 640 601 602 604; do
+    chmod "$mode" "$TEST/external-config"
+    expect 1 env TAILBRIDGE_HOST_PREFIX="$TEST/no-profile" BRIDGE_SSH_CONFIG="$TEST/external-config" sh "$TOOL" host sh true
+done
+chmod 400 "$TEST/external-config"
+expect 0 env TAILBRIDGE_HOST_PREFIX="$TEST/no-profile" BRIDGE_SSH_CONFIG="$TEST/external-config" sh "$TOOL" host sh true
+ln -s "$TEST/external-config" "$TEST/config-link"
+mkfifo "$TEST/config-fifo"
+for path in config-link config-fifo; do
+    expect 1 env TAILBRIDGE_HOST_PREFIX="$TEST/no-profile" BRIDGE_SSH_CONFIG="$TEST/$path" sh "$TOOL" host sh true
+done
+chmod 750 "$TAILBRIDGE_HOST_PREFIX"
+expect 1 sh "$TOOL" host sh true
+chmod 700 "$TAILBRIDGE_HOST_PREFIX"
+mkdir "$TEST/ancestor"
+for mode in 720 702; do
+    chmod "$mode" "$TEST/ancestor"
+    expect 1 setup_key --prefix "$TEST/ancestor/profile"
+done
+if [ "$(id -u)" != 0 ]; then
+    chmod 1777 "$TEST/ancestor"
+    expect 1 setup_key --prefix "$TEST/ancestor/profile"
+fi
+chmod 700 "$TEST/ancestor"
 expect 0 sh "$TOOL" host install-tools
 mkdir -p "$TEST/stock-record/stock"
 cp "$TEST/bin/ssh" "$TEST/stock-record/stock/tailscaled"

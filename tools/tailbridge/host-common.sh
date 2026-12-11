@@ -41,12 +41,22 @@ tb_host_ancestors() {
         if [ -d "$tb_ha_path" ]; then
             tb_ha_info=$(ls -ldn "$tb_ha_path") || return 1
             set -- $tb_ha_info
-            if [ "$(printf '%s' "$1" | cut -c6,9)" != '--' ]; then
-                case $1:$3 in ?????????t*:0|?????????T*:0) :;; *) tb_host_error 'private path has a writable ancestor'; return 1;; esac
-            fi
+            case $1 in
+                ?????-??-*) :;;
+                ?????????t*|?????????T*) [ "$3" = 0 ] || { tb_host_error 'private path has a writable ancestor'; return 1; };;
+                *) tb_host_error 'private path has a writable ancestor'; return 1;;
+            esac
         fi
-        tb_ha_path=$(dirname "$tb_ha_path")
+        tb_ha_path=${tb_ha_path%/*}
+        [ -n "$tb_ha_path" ] || tb_ha_path=/
     done
+}
+# Check owner and mode from the same metadata read. Ignore optional ACL marks.
+tb_host_owned_private() {
+    tb_hop_info=$(LC_ALL=C ls -ldn "$1") || return 1
+    set -- $tb_hop_info
+    [ "${3:-}" = "$tb_hl_uid" ] || return 1
+    case ${1:-} in ????------*) return 0;; *) return 1;; esac
 }
 tb_host_private() {
     tb_host_path "$1" && tb_host_ancestors "$1" || return 1
@@ -80,6 +90,8 @@ Setup options:
   --transport own|platform      Private node or platform network.
   --socket PATH --tailscale BIN  Existing private node socket and client.
   --ssh BIN                     OpenSSH client, default ssh.
+  --port PORT                   SSH service port, default 22.
+  --no-ssh-mux                  Use a fresh SSH connection for each command.
   --ssh-auth key|tailscale       Key authentication or Tailscale SSH.
   --key-file FILE                Private SSH user key for key mode.
   --host-key-file FILE           Trusted public SSH host key.
@@ -103,6 +115,7 @@ tb_host_defaults() {
     TBH_TARGET=${BRIDGE_HOST_IP:-}; TBH_USER=${BRIDGE_HOST_USER:-}
     TBH_TRANSPORT=${BRIDGE_TAILNET:-own}; TBH_SOCKET=${BRIDGE_SOCKET:-}
     TBH_TS=${TAILBRIDGE_TAILSCALE_BIN:-tailscale}; TBH_SSH=${BRIDGE_SSH_BIN:-${BRIDGE_SSH:-ssh}}
+    TBH_PORT=${BRIDGE_SSH_PORT:-22}; TBH_MUX=auto
     TBH_AUTH=${BRIDGE_SSH_AUTH:-key}; TBH_KEY=; TBH_HOSTKEY=; TBH_TOFU=0
     TBH_CONFIG=${BRIDGE_SSH_CONFIG:-}
     TBH_PROXY=${BRIDGE_CONNECT_PROXY:-}; TBH_AUTHKEY=; TBH_TAG=${BRIDGE_TAG:-tag:cloud-agents}
@@ -116,11 +129,13 @@ tb_host_parse() {
             --health) TBH_HEALTH=1; shift; continue;;
             --no-health) TBH_HEALTH=0; shift; continue;;
             --accept-routes) TBH_ACCEPT_ROUTES=true; shift; continue;;
+            --no-ssh-mux) TBH_MUX=off; shift; continue;;
             --no-pq) TBH_PQ=0; shift; continue;;
             -h|--help) tb_host_help; return 3;;
         esac
         [ "$#" -ge 2 ] || { tb_host_error 'option needs a value'; return 2; }
         case $1 in
+            --port) TBH_PORT=$2;;
             --prefix) TBH_PREFIX=$2;; --target) TBH_TARGET=$2;; --user) TBH_USER=$2;;
             --transport) TBH_TRANSPORT=$2;; --socket) TBH_SOCKET=$2;; --tailscale) TBH_TS=$2;;
             --ssh) TBH_SSH=$2;; --ssh-auth) TBH_AUTH=$2;; --key-file) TBH_KEY=$2;;
@@ -133,7 +148,7 @@ tb_host_parse() {
     done
 }
 tb_host_save() {
-    for tb_hs_name in TARGET USER TRANSPORT SOCKET TS SSH AUTH PROXY MOUNT_PATH MOUNT_DIR; do
+    for tb_hs_name in TARGET PORT USER TRANSPORT SOCKET TS SSH AUTH PROXY MOUNT_PATH MOUNT_DIR; do
         tb_hs_value=
         eval 'tb_hs_value=$TBH_'"$tb_hs_name"
         printf 'TBH_%s=' "$tb_hs_name"; tb_host_quote "$tb_hs_value"; printf '\n'
@@ -144,15 +159,15 @@ tb_host_load() {
     tb_host_path "$TBH_PREFIX" || { tb_host_error 'profile path must be an absolute safe path'; return 2; }
     tb_host_ancestors "$TBH_PREFIX" || return 1
     if [ ! -f "$TBH_PREFIX/profile" ] && [ "${BRIDGE_MODE:-off}" = on ]; then tb_host_setup || return $?; fi
+    tb_hl_uid=$(id -u) || return 1
     if [ -f "$TBH_PREFIX/profile" ] && [ ! -L "$TBH_PREFIX/profile" ]; then
-        [ "$(ls -nd "$TBH_PREFIX" | awk '{print $3}')" = "$(id -u)" ] || return 1
-        [ "$(ls -ld "$TBH_PREFIX" | cut -c5-10)" = '------' ] || { tb_host_error 'profile directory is not private'; return 1; }
+        tb_host_owned_private "$TBH_PREFIX" || { tb_host_error 'profile directory is not private'; return 1; }
         . "$TBH_PREFIX/profile"
     elif [ -z "$TBH_CONFIG" ]; then tb_host_error 'no host profile; run host setup'; return 1; fi
     [ -n "$TBH_CONFIG" ] || TBH_CONFIG=$TBH_PREFIX/ssh_config
     tb_host_path "$TBH_CONFIG" && tb_host_ancestors "$(dirname "$TBH_CONFIG")" || return 1
-    [ -r "$TBH_CONFIG" ] && [ ! -L "$TBH_CONFIG" ] || { tb_host_error 'selected SSH config is not a readable regular private file'; return 1; }
-    [ "$(ls -ln "$TBH_CONFIG" | awk '{print $3}')" = "$(id -u)" ] && [ "$(ls -l "$TBH_CONFIG" | cut -c5-10)" = '------' ] || { tb_host_error 'selected SSH config is not private'; return 1; }
+    [ -f "$TBH_CONFIG" ] && [ -r "$TBH_CONFIG" ] && [ ! -L "$TBH_CONFIG" ] || { tb_host_error 'selected SSH config is not a readable regular private file'; return 1; }
+    tb_host_owned_private "$TBH_CONFIG" || { tb_host_error 'selected SSH config is not private'; return 1; }
     [ -z "${BRIDGE_MNT:-}" ] || TBH_MOUNT_DIR=$BRIDGE_MNT
 }
 tb_host_env() {

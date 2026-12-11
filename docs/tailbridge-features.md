@@ -33,7 +33,7 @@ is not a cloud-node prefix. Neither format is the `pods.lock` contract.
 | PQ-only key-mode exchange | Default in key mode; explicit `--no-pq` permits client defaults. |
 | PQ preference with Tailscale SSH | Prefix the supported list to the client defaults. |
 | ML-DSA version compatibility | Version check in `host doctor`; client/server guidance in the manual. |
-| SSH control connection reuse | Private `ControlPath`, `ControlMaster auto`, `ControlPersist 10m`. |
+| SSH control connection reuse | Reuse a private control socket when supported. A change to the configured route or pin selects a new socket. Otherwise use fresh connections. |
 | Own-node TCP transport | Private `tailscale nc` ProxyCommand. |
 | Platform CONNECT transport | Explicit proxy and ncat, OpenBSD nc, or optional embedded Python 3 relay. |
 | Direct platform transport | Use the selected permitted network path without a ProxyCommand. |
@@ -83,6 +83,7 @@ is not a cloud-node prefix. Neither format is the `pods.lock` contract.
 | `BRIDGE_MODE` | `host up` hook enable/disable. Explicit `host setup` always runs. |
 | `BRIDGE_TS_AUTHKEY` | Key enrollment through a private temporary file. Prefer `--auth-key-file`. |
 | `BRIDGE_HOST_IP`, `BRIDGE_HOST_USER` | Explicit host/account defaults for setup. |
+| `BRIDGE_SSH_PORT` | Selected SSH port (1 to 65535; default 22). |
 | `BRIDGE_SSH_AUTH` | Key or Tailscale SSH default. |
 | `BRIDGE_SSH_KEY_B64`, `BRIDGE_SSH_HOSTKEY` | Secret user-key input and public host-key input. Prefer private/trusted files. |
 | `BRIDGE_TAILNET` | Own or platform default. |

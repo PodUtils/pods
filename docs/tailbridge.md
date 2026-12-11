@@ -175,6 +175,15 @@ sh scripts/tailbridge host setup \
   --host-key-file "$TRUSTED_HOST_KEY_FILE"
 ```
 
+Set `--port PORT` if the selected SSH service does not use port 22.
+Setup pins the server key to that host and port. Setup checks whether
+OpenSSH can create a local control socket in the profile. If it cannot,
+each command opens a fresh SSH connection. No daemon or Unix socket is
+required for direct platform SSH. If Python 3 is absent, setup also uses
+fresh connections. Select `--no-ssh-mux` to use them without the check.
+Run setup again to update an existing profile. This does not enroll a
+Tailscale node or provide a network route to the server.
+
 Add `--connect-proxy "$AUTHORIZED_CONNECT_PROXY"` only when that platform
 requires and permits a CONNECT path. It must be `HOST:PORT`, without
 credentials. CONNECT uses ncat, OpenBSD nc, or an optional Python 3 relay.
