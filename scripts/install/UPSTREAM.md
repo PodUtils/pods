@@ -67,5 +67,8 @@ Mirror controls are refused before download. Error text remains one line.
 Reproduce these guards with `python3 -I scripts/test-install-private.py`.
 The test uses local fake tools and harmless canaries. It checks URL input,
 process arguments, proxy output and downloader errors in three shells.
+It also checks that TERM stops and reaps the active downloader. The
+private-input helper keeps the child PID in the main shell. Cleanup waits
+for that child after it sends the stop signal.
 Drop this patch only when a later upstream tag passes the same test
 without the local changes.

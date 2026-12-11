@@ -3,8 +3,10 @@
 """Check private URL transport with local fake downloaders and harmless canaries."""
 from pathlib import Path
 import os
+import signal
 import subprocess
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parent.parent
 FAKE = '''#!/usr/bin/python3
@@ -23,6 +25,10 @@ if os.environ.get("PRIVATE") == "1":
 else:
     assert url in sys.argv
 pathlib.Path(os.environ["MARKER"]).write_text(name)
+if os.environ.get("WAIT") == "1":
+    import time
+    pathlib.Path(os.environ["PIDFILE"]).write_text(str(os.getpid()))
+    time.sleep(30)
 print(url, file=sys.stderr)
 sys.exit(1)
 '''
@@ -92,6 +98,40 @@ inst_detect_downloader''')
                                     capture_output=True, text=True, timeout=10)
             assert result.returncode == 0 and (temp / "output").read_bytes() == local.read_bytes()
             assert "canary-" not in result.stdout + result.stderr
+            checks += 1
+            pidfile = temp / "child-pid"
+            pidfile.unlink(missing_ok=True)
+            cut_driver = DRIVER.replace('inst_fetch "$PODS_MIRROR"', 'trap \'inst_cleanup; exit 143\' TERM\ninst_fetch "$PODS_MIRROR"')
+            process = subprocess.Popen(command + ["-c", cut_driver], env={**environment, "PODS_DOWNLOADER": "curl",
+                                       "WAIT": "1", "PIDFILE": str(pidfile)}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            child = None
+            try:
+                until = time.monotonic() + 5
+                while not pidfile.exists() and time.monotonic() < until:
+                    time.sleep(0.02)
+                assert pidfile.exists(), "the fake downloader did not start"
+                child = int(pidfile.read_text())
+                process.terminate()
+                output, errors = process.communicate(timeout=5)
+                assert process.returncode == 143 and "canary-" not in output + errors
+                until = time.monotonic() + 2
+                while time.monotonic() < until:
+                    try:
+                        os.kill(child, 0)
+                    except ProcessLookupError:
+                        break
+                    time.sleep(0.02)
+                else:
+                    raise AssertionError("the fake downloader did not stop")
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=5)
+                if child is not None:
+                    try:
+                        os.kill(child, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
             checks += 1
         print(f"private installer checks: {checks} passed")
     return 0

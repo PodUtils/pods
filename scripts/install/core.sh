@@ -353,7 +353,10 @@ inst_run_version() {
 }
 
 inst_cleanup() {
-    [ -z "${inst_child:-}" ] || kill "$inst_child" 2> /dev/null
+    if [ -n "${inst_child:-}" ]; then
+        kill "$inst_child" 2> /dev/null
+        wait "$inst_child" 2> /dev/null
+    fi
     [ -z "${inst_made:-}" ] || rm -rf "$inst_tmp".*
 }
 

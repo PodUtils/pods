@@ -85,13 +85,13 @@ inst_fetch() {
     esac
     case $inst_dl in
         curl)
-            printf 'url = "%s"\n' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')" |
-                inst_wait_input curl -q -fsSL --proto "$inst_p" --proto-redir "$inst_p" --retry 3 --connect-timeout 30 -o "$2" --config -
+            inst_config=$(printf 'url = "%s"\n' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')")
+            inst_wait_input "$inst_config" curl -q -fsSL --proto "$inst_p" --proto-redir "$inst_p" --retry 3 --connect-timeout 30 -o "$2" --config -
             ;;
-        wget) printf '%s\n' "$1" | inst_wait_input wget $inst_wget_opts -q -t 3 -T 60 -O "$2" --input-file=- ;;
+        wget) inst_wait_input "$1" wget $inst_wget_opts -q -t 3 -T 60 -O "$2" --input-file=- ;;
         busybox) inst_wait $inst_bbwget -q -O "$2" "$1" ;;
         python3)
-            printf '%s' "$1" | inst_wait_input python3 -I -c 'import shutil, sys, urllib.request
+            inst_wait_input "$1" python3 -I -c 'import shutil, sys, urllib.request
 with urllib.request.urlopen(sys.stdin.read(), timeout=60) as r, open(sys.argv[1], "wb") as f:
     shutil.copyfileobj(r, f)' "$2"
             ;;
@@ -102,13 +102,14 @@ with urllib.request.urlopen(sys.stdin.read(), timeout=60) as r, open(sys.argv[1]
 
 # Keep URLs off process arguments and out of temporary files.
 inst_wait_input() {
-    exec 3<&0
-    "$@" <&3 3<&- &
+    inst_input=$1
+    shift
+    printf '%s' "$inst_input" | "$@" &
     inst_child=$!
     wait "$inst_child"
     inst_rc=$?
     inst_child=''
-    exec 3<&-
+    inst_input=''
     return "$inst_rc"
 }
 
