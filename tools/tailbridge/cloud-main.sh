@@ -92,14 +92,19 @@ main(){
                 [ -z "$main_pod_pin" ] || PODNET_TAG=$main_pod_pin
                 [ -z "$main_ts_pin" ] || TAILSCALE_TAG=$main_ts_pin
             fi
-            if [ -n "$BUNDLE" ];then PAYLOAD=$BUNDLE
+            choose_service
+            if [ -n "$BUNDLE" ];then
+                PAYLOAD=$BUNDLE
+                verify_bundle "$PAYLOAD"
+                check_runtime_socket
             else
                 [ "$OFFLINE" -eq 0 ] || die 'offline install requires --bundle DIR'
                 [ -n "$TRANSPORT" ] || die 'curl or wget is required'
+                check_runtime_socket
                 select_default_tags
                 PAYLOAD=$WORK/payload;prepare_payload
+                verify_bundle "$PAYLOAD"
             fi
-            verify_bundle "$PAYLOAD"
             install_node;;
         start) load_install;start_runtime;;
         stop) load_install;stop_runtime;;

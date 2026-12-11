@@ -19,6 +19,27 @@ survive machine replacement. A detached process cannot survive a provider
 that destroys its VM. Use a documented daemon terminal or startup hook.
 Do not assume systemd is usable because a binary named systemctl exists.
 
+### If a private node stops before login
+
+Userspace mode does not need `/dev/net/tun`. On Linux, the daemon still
+needs to read route information through netlink. It also needs to bind a
+pathname Unix socket so the local client can control it.
+
+* A warning that route notifications failed and polling will start is not
+  a startup failure by itself. A later `netlinkrib: operation not permitted`
+  error means the daemon could not read the routes.
+* A permission error when the daemon binds its management socket is a
+  separate failure. A missing socket alone does not prove a bind error:
+  the daemon can stop before it tries to create the socket.
+
+If the daemon stops before login, there is no device approval URL. Do not
+wait for approval or supply a different key. If the provider already
+permits a route to the selected host, use `host setup --transport platform`
+with the intended account and its trusted host key. Use `--health` to
+check that destination. Platform transport does not enroll a private node.
+Otherwise use an approved Linux environment that permits both operations.
+Do not change the sandbox policy.
+
 ## Provider interfaces
 
 The supplied guide distinguishes these interfaces. Check the linked

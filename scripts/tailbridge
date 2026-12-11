@@ -217,7 +217,9 @@ curl or wget for online downloads. It does not require Bash, Python, jq,
 a package manager, a compiler or a separate SHA-256 program. Its awk
 fallback checks SHA-256 when native hash programs are absent. Podnet needs
 a supported Linux architecture and permitted containment capabilities.
-Userspace Tailscale needs no TUN or kernel route changes.
+Userspace Tailscale needs no TUN or kernel route changes. If the daemon
+stops before login, see `tailbridge man platforms` for the route and
+management socket requirements.
 
 Managed nodes can expose private loopback listeners with
 `--http-proxy-listen 127.0.0.1:1056` and
@@ -261,6 +263,10 @@ one live node identity into two independent machines.
 | `--redownload` | Fetch bytes even when installed bytes match. |
 | `--bundle DIR --offline` | Verify the exact local payload without HTTP. |
 | Adjacent prepared bundle | Use the portable pin unless an explicit refresh/latest choice overrides it. |
+
+`cloud plan` reads online release metadata and prints the selected
+versions. It does not install or start a node. Both `cloud plan` and
+`cloud prepare` require network access. Neither accepts `--offline`.
 
 Online resolution uses fresh metadata. It does not substitute stale
 manifests after a fetch failure. `--latest` overrides component tags and
@@ -499,6 +505,27 @@ Select the exact prefix on a durable provider volume when identity must
 survive machine replacement. A detached process cannot survive a provider
 that destroys its VM. Use a documented daemon terminal or startup hook.
 Do not assume systemd is usable because a binary named systemctl exists.
+
+### If a private node stops before login
+
+Userspace mode does not need `/dev/net/tun`. On Linux, the daemon still
+needs to read route information through netlink. It also needs to bind a
+pathname Unix socket so the local client can control it.
+
+* A warning that route notifications failed and polling will start is not
+  a startup failure by itself. A later `netlinkrib: operation not permitted`
+  error means the daemon could not read the routes.
+* A permission error when the daemon binds its management socket is a
+  separate failure. A missing socket alone does not prove a bind error:
+  the daemon can stop before it tries to create the socket.
+
+If the daemon stops before login, there is no device approval URL. Do not
+wait for approval or supply a different key. If the provider already
+permits a route to the selected host, use `host setup --transport platform`
+with the intended account and its trusted host key. Use `--health` to
+check that destination. Platform transport does not enroll a private node.
+Otherwise use an approved Linux environment that permits both operations.
+Do not change the sandbox policy.
 
 ## Provider interfaces
 
@@ -2525,7 +2552,54 @@ bounded(){
     wait "$bd_guard" 2>/dev/null || :
     return "$bd_rc"
 }
+# A systemd unit can have different permissions from the installer.
+# Python is optional. Only known socket errors reject process mode.
+check_runtime_socket(){
+    [ "$SERVICE_MODE" = process ] && command -v python3 >/dev/null 2>&1 || return 0
+    if bounded 3 python3 -I -S -c '
+import errno, os, socket, sys
+os.chdir(sys.argv[1])
+path = ".tb." + str(os.getpid())
+try:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.bind(path)
+except OSError as exc:
+    if exc.errno in (errno.EACCES, errno.EPERM):
+        sys.exit(73)
+    if exc.errno in (errno.EAFNOSUPPORT, errno.EPROTONOSUPPORT):
+        sys.exit(74)
+else:
+    os.unlink(path)
+' "$PREFIX/run" >/dev/null 2>&1;then return 0;else
+        case $? in
+            73) die 'native mode cannot create its local Unix socket: permission denied';;
+            74) die 'native mode cannot create its local Unix socket: not supported';;
+        esac
+    fi
+}
+clear_startup_wait(){
+    rm -f "$PREFIX/run/startup-wait" "$PREFIX/run/startup-exit"
+}
+startup_exit_reason(){
+    # Read only the last 8 KiB written after this process-mode launch.
+    # Do not print raw logs. They can contain credentials and private paths.
+    [ "$st_log_start" -ge 0 ] && [ -f "$PREFIX/logs/daemon.log" ] || return 0
+    se_size=$(wc -c < "$PREFIX/logs/daemon.log") || return 0
+    se_count=$((se_size-st_log_start))
+    [ "$se_count" -gt 0 ] || return 0
+    [ "$se_count" -le 8192 ] || se_count=8192
+    tail -c "$se_count" "$PREFIX/logs/daemon.log" 2>/dev/null | awk '
+        {line=tolower($0)}
+        line ~ /netmon[.]new: route ip[+]net: netlinkrib: (operation not permitted|permission denied)/ {reason="route"}
+        line ~ /listen unix .*: bind: (operation not permitted|permission denied)/ {reason="unix"}
+        END {print reason}'
+}
 start_runtime(){
+    # Link to the operation identity to scope an early exit to this wait.
+    clear_startup_wait
+    ln "$PREFIX/run/operation.lock" "$PREFIX/run/startup-wait" || die 'cannot record daemon readiness request'
+    st_was_running=0;st_log_start=-1
+    daemon_running && st_was_running=1
     case $SERVICE_MODE in
         systemd-*) sc start "$SERVICE_NAME" >/dev/null || die 'could not start managed unit';;
         process)
@@ -2535,14 +2609,26 @@ start_runtime(){
                 if [ -f "$PREFIX/logs/daemon.log" ] && [ "$(wc -c < "$PREFIX/logs/daemon.log")" -gt 4194304 ];then
                     mv -f "$PREFIX/logs/daemon.log" "$PREFIX/logs/daemon.log.1" || die 'log rotation failed'
                 fi
+                st_log_start=0
+                if [ -f "$PREFIX/logs/daemon.log" ];then st_log_start=$(wc -c < "$PREFIX/logs/daemon.log") || st_log_start=-1;fi
                 nohup sh "$PREFIX/bridge.sh" --prefix "$PREFIX" _daemon </dev/null >> "$PREFIX/logs/daemon.log" 2>&1 &
             fi;;
     esac
     st_deadline=$(($(uptime_seconds)+30))
     while [ "$(uptime_seconds)" -lt "$st_deadline" ];do
-        [ "$(backend)" = Unreachable ] || return 0
+        if [ "$(backend)" != Unreachable ];then clear_startup_wait;return 0;fi
+        if [ -f "$PREFIX/run/startup-exit" ] && [ "$(cat "$PREFIX/run/startup-exit")" = "$OWN_ID" ];then
+            st_reason=$(startup_exit_reason)
+            if [ "$TRANSACTION" -eq 0 ] && [ "$st_was_running" -eq 0 ];then stop_runtime;fi
+            case $st_reason in
+                route) die 'tailscaled exited before readiness: the route monitor reported permission denied';;
+                unix) die 'tailscaled exited before readiness: the local Unix socket reported permission denied';;
+                *) die 'tailscaled exited before its local API was ready; check route monitor and Unix socket support in the daemon log or unit journal';;
+            esac
+        fi
         sleep 1
     done
+    clear_startup_wait
     die 'daemon readiness failed; inspect logs/daemon.log or the unit journal'
 }
 supervise(){
@@ -2586,6 +2672,15 @@ supervise(){
         "$PREFIX/releases/$sp_active/bin/tailscaled" "$@" &
         CHILD=$!;identity "$CHILD" > "$PREFIX/run/child" || :
         wait "$CHILD";sp_rc=$?;CHILD=;rm -f "$PREFIX/run/child"
+        if ln "$PREFIX/run/startup-wait" "$PREFIX/run/startup-exit" 2>/dev/null;then
+            # Let the waiting caller stop this candidate before another launch.
+            # A dead or stalled caller must not disable supervision.
+            sp_waiter=$(cat "$PREFIX/run/startup-exit" 2>/dev/null || :)
+            sp_ticks=0
+            while [ "$sp_ticks" -lt 10 ] && [ -n "$sp_waiter" ] && [ "$(cat "$PREFIX/run/startup-wait" 2>/dev/null || :)" = "$sp_waiter" ] && alive "$sp_waiter";do
+                sleep 1 & CHILD=$!;wait "$CHILD";CHILD=;sp_ticks=$((sp_ticks+1))
+            done
+        fi
         log "tailscaled exited ($sp_rc); retry in ${sp_delay}s"
         sleep "$sp_delay" & CHILD=$!;wait "$CHILD";CHILD=
         if [ "$(($(uptime_seconds)-sp_start))" -gt 60 ];then sp_delay=1
@@ -2791,10 +2886,39 @@ stage_release(){
         while read -r sr_bin sr_source sr_sha;do verify "$NEW_RELEASE/bin/$sr_bin" "$sr_sha";done < "$WORK/binary-records"
     fi
 }
+# Restore only files that this installation writes. Leave private node state,
+# diagnostic logs, and verified release data in place.
+managed_entrypoints(){
+    ep_snapshot=$WORK/old-entrypoints
+    if [ "$1" = save ];then
+        mkdir -p "$ep_snapshot/bin" "$ep_snapshot/ssh-user-bin" || die 'cannot snapshot managed entry points'
+        for ep_dir in bin ssh-user-bin;do
+            [ ! -L "$PREFIX/$ep_dir" ] || die 'entry point directory symlink refused'
+            [ ! -d "$PREFIX/$ep_dir" ] || : > "$ep_snapshot/$ep_dir.existed"
+        done
+    fi
+    for ep_file in bridge.sh bin/cloud-agent bin/tailbridge bin/tailscale bin/podnet bin/tailnet-exec ssh-user-bin/getent ssh-user-bin/id;do
+        if [ "$1" = save ];then
+            [ ! -L "$PREFIX/$ep_file" ] || die 'entry point symlink refused'
+            [ -e "$PREFIX/$ep_file" ] || continue
+            [ -f "$PREFIX/$ep_file" ] && cp -p "$PREFIX/$ep_file" "$ep_snapshot/$ep_file" || die 'cannot snapshot managed entry point'
+        elif [ -f "$ep_snapshot/$ep_file" ];then
+            cp -p "$ep_snapshot/$ep_file" "$PREFIX/$ep_file" || die 'cannot restore managed entry point'
+        else
+            rm -f "$PREFIX/$ep_file" || die 'cannot clear failed entry point'
+        fi
+    done
+    if [ "$1" = restore ];then
+        for ep_dir in bin ssh-user-bin;do
+            [ -f "$ep_snapshot/$ep_dir.existed" ] || rmdir "$PREFIX/$ep_dir" 2>/dev/null || :
+        done
+    fi
+}
 rollback(){
-    log 'activation failed; restoring previous managed installation'
+    [ "$HAD_INSTALL" -eq 0 ] || log 'activation failed; restoring previous managed installation'
     # Cleanup uses the new service record before restoring the old one.
     if [ -f "$PREFIX/installation" ];then stop_runtime;fi
+    managed_entrypoints restore
     if [ "$HAD_INSTALL" -eq 1 ];then
         rb_old_mode=$(sed -n '1p' "$WORK/old-installation")
         [ "$SERVICE_MODE" = "$rb_old_mode" ] || remove_unit
@@ -2802,7 +2926,6 @@ rollback(){
         cp "$WORK/old-environment" "$PREFIX/environment.sh"
         cp "$WORK/old-active" "$PREFIX/active"
         cp "$WORK/old-installation" "$PREFIX/installation"
-        cp "$WORK/old-bridge" "$PREFIX/bridge.sh"
         load_install
         write_unit
         if [ "$WAS_RUNNING" -eq 1 ];then start_runtime;fi
@@ -2819,6 +2942,7 @@ cleanup(){
         (rollback) || log 'rollback was incomplete; inspect the preserved installation/logs'
     fi
     if [ "$LOCKED" -eq 1 ];then
+        clear_startup_wait
         if [ "$(cat "$PREFIX/run/operation.lock" 2>/dev/null || :)" = "$OWN_ID" ];then rm -f "$PREFIX/run/operation.lock";fi
     fi
     [ -z "$PREFIX" ] || rm -f "$PREFIX/run/claim.$$"
@@ -2826,15 +2950,13 @@ cleanup(){
     exit "$cl_rc"
 }
 install_node(){
-    choose_service
     NEW_SERVICE_MODE=$SERVICE_MODE
     if [ -f "$PREFIX/installation" ];then
         HAD_INSTALL=1;load_install
         OLD_SERVICE_MODE=$SERVICE_MODE
         daemon_running && WAS_RUNNING=1
         cp "$PREFIX/config.sh" "$WORK/old-config" && cp "$PREFIX/environment.sh" "$WORK/old-environment" \
-            && cp "$PREFIX/active" "$WORK/old-active" && cp "$PREFIX/installation" "$WORK/old-installation" \
-            && cp "$PREFIX/bridge.sh" "$WORK/old-bridge" || die 'cannot snapshot the previous installation'
+            && cp "$PREFIX/active" "$WORK/old-active" && cp "$PREFIX/installation" "$WORK/old-installation" || die 'cannot snapshot the previous installation'
     else
         SERVICE_NAME=cloud-agent-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n').service
     fi
@@ -2845,6 +2967,7 @@ install_node(){
         && cmp -s "$PREFIX/config.sh" "$WORK/new-config" && cmp -s "$PREFIX/environment.sh" "$WORK/new-environment" \
         && cmp -s "$SELF" "$PREFIX/bridge.sh";then in_changed=0;fi
     if [ "$in_changed" -eq 1 ];then
+        managed_entrypoints save
         if [ "$HAD_INSTALL" -eq 1 ];then
             stop_runtime
             [ "$OLD_SERVICE_MODE" = "$NEW_SERVICE_MODE" ] || remove_unit
@@ -2963,14 +3086,19 @@ main(){
                 [ -z "$main_pod_pin" ] || PODNET_TAG=$main_pod_pin
                 [ -z "$main_ts_pin" ] || TAILSCALE_TAG=$main_ts_pin
             fi
-            if [ -n "$BUNDLE" ];then PAYLOAD=$BUNDLE
+            choose_service
+            if [ -n "$BUNDLE" ];then
+                PAYLOAD=$BUNDLE
+                verify_bundle "$PAYLOAD"
+                check_runtime_socket
             else
                 [ "$OFFLINE" -eq 0 ] || die 'offline install requires --bundle DIR'
                 [ -n "$TRANSPORT" ] || die 'curl or wget is required'
+                check_runtime_socket
                 select_default_tags
                 PAYLOAD=$WORK/payload;prepare_payload
+                verify_bundle "$PAYLOAD"
             fi
-            verify_bundle "$PAYLOAD"
             install_node;;
         start) load_install;start_runtime;;
         stop) load_install;stop_runtime;;

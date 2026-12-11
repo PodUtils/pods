@@ -70,6 +70,19 @@ esac
 SYSTEMCTL
 chmod 700 "$T/tools/curl" "$T/tools/wget" "$T/tools/systemctl"
 
+# The fake daemon never binds a socket. Keep the host policy out of this fixture.
+MOCK_REAL_PYTHON=$(command -v python3 || :)
+export MOCK_REAL_PYTHON
+cat > "$T/tools/python3" <<'PYTHON'
+#!/bin/sh
+case ${1:-}:${2:-}:${3:-}:${4:-} in
+    -I:-S:-c:*socket.AF_UNIX*sock.bind*) exit 0;;
+esac
+[ -n "$MOCK_REAL_PYTHON" ] || exit 127
+exec "$MOCK_REAL_PYTHON" "$@"
+PYTHON
+chmod 700 "$T/tools/python3"
+
 for tool in awk cat chmod cmp cp cut date dirname find id ln ls mkdir mv nohup od pwd rm rmdir sed sh sleep sort tr uname wc;do
     path=$(command -v "$tool") || exit 1
     ln -s "$path" "$T/posix/$tool" || exit 1
@@ -112,6 +125,18 @@ socket=
 for arg do case $arg in --socket=*) socket=${arg#--socket=};; esac;done
 base=${socket%/*}
 if [ "$kind" = tailscaled ];then
+    case $variant in
+        netlink|socket|unknown)
+            IFS='.' read -r started _ < /proc/uptime
+            printf '%s %s %s\n' "$started" "$$" "$PPID" >> "$base/failed-attempts"
+            printf '%s\n' 'private-fixture-detail' >&2
+            case $variant in
+                netlink) printf '%s\n' 'netmon.New: route ip+net: netlinkrib: operation not permitted' >&2;;
+                socket) printf 'listen unix %s: bind: permission denied\n' "$socket" >&2;;
+            esac
+            exit 1;;
+        warning) printf '%s\n' 'monitor: monitor_linux: AF_NETLINK RTMGRP failed, falling back to polling' >&2;;
+    esac
     printf '%s\n' "$@" > "$base/daemon-args"
     printf '%s\n' "${HTTPS_PROXY:-}" "${https_proxy:-}" "${HTTP_PROXY:-}" "${http_proxy:-}" "${ALL_PROXY:-}" "${all_proxy:-}" > "$base/daemon-proxies"
     [ -f "$base/../state/tailscaled.state" ] || printf '%s\n' persistent-mock-identity > "$base/../state/tailscaled.state"
@@ -125,6 +150,8 @@ fi
 shift
 case ${1:-} in
  status)
+    # Give the failed supervisor time to retry while the query is pending.
+    [ "$variant" != netlink ] || sleep 3
     [ -f "$base/mock-ready" ] || exit 1
     state=NeedsLogin;[ ! -f "$base/mock-state" ] || state=$(cat "$base/mock-state")
     printf '{"BackendState":"%s","AuthURL":"https://login.invalid/mock"}\n' "$state";;
@@ -405,6 +432,7 @@ check sha256-padding-binary-boundaries t_hash_boundaries
 check latest-betas-and-unpublished-tags t_plan
 check incompatible-options t_conflicts
 check prepare-relocatable-bundle t_prepare
+. "$KIT/cloud-startup.sh"
 check offline-rootless-install t_offline_install
 check idempotent-identity-and-supervisor t_repeat
 check pending-approval-exit-code t_pending

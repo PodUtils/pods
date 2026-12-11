@@ -63,7 +63,9 @@ curl or wget for online downloads. It does not require Bash, Python, jq,
 a package manager, a compiler or a separate SHA-256 program. Its awk
 fallback checks SHA-256 when native hash programs are absent. Podnet needs
 a supported Linux architecture and permitted containment capabilities.
-Userspace Tailscale needs no TUN or kernel route changes.
+Userspace Tailscale needs no TUN or kernel route changes. If the daemon
+stops before login, see `tailbridge man platforms` for the route and
+management socket requirements.
 
 Managed nodes can expose private loopback listeners with
 `--http-proxy-listen 127.0.0.1:1056` and
@@ -107,6 +109,10 @@ one live node identity into two independent machines.
 | `--redownload` | Fetch bytes even when installed bytes match. |
 | `--bundle DIR --offline` | Verify the exact local payload without HTTP. |
 | Adjacent prepared bundle | Use the portable pin unless an explicit refresh/latest choice overrides it. |
+
+`cloud plan` reads online release metadata and prints the selected
+versions. It does not install or start a node. Both `cloud plan` and
+`cloud prepare` require network access. Neither accepts `--offline`.
 
 Online resolution uses fresh metadata. It does not substitute stale
 manifests after a fetch failure. `--latest` overrides component tags and

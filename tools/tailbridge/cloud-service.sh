@@ -192,7 +192,54 @@ bounded(){
     wait "$bd_guard" 2>/dev/null || :
     return "$bd_rc"
 }
+# A systemd unit can have different permissions from the installer.
+# Python is optional. Only known socket errors reject process mode.
+check_runtime_socket(){
+    [ "$SERVICE_MODE" = process ] && command -v python3 >/dev/null 2>&1 || return 0
+    if bounded 3 python3 -I -S -c '
+import errno, os, socket, sys
+os.chdir(sys.argv[1])
+path = ".tb." + str(os.getpid())
+try:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.bind(path)
+except OSError as exc:
+    if exc.errno in (errno.EACCES, errno.EPERM):
+        sys.exit(73)
+    if exc.errno in (errno.EAFNOSUPPORT, errno.EPROTONOSUPPORT):
+        sys.exit(74)
+else:
+    os.unlink(path)
+' "$PREFIX/run" >/dev/null 2>&1;then return 0;else
+        case $? in
+            73) die 'native mode cannot create its local Unix socket: permission denied';;
+            74) die 'native mode cannot create its local Unix socket: not supported';;
+        esac
+    fi
+}
+clear_startup_wait(){
+    rm -f "$PREFIX/run/startup-wait" "$PREFIX/run/startup-exit"
+}
+startup_exit_reason(){
+    # Read only the last 8 KiB written after this process-mode launch.
+    # Do not print raw logs. They can contain credentials and private paths.
+    [ "$st_log_start" -ge 0 ] && [ -f "$PREFIX/logs/daemon.log" ] || return 0
+    se_size=$(wc -c < "$PREFIX/logs/daemon.log") || return 0
+    se_count=$((se_size-st_log_start))
+    [ "$se_count" -gt 0 ] || return 0
+    [ "$se_count" -le 8192 ] || se_count=8192
+    tail -c "$se_count" "$PREFIX/logs/daemon.log" 2>/dev/null | awk '
+        {line=tolower($0)}
+        line ~ /netmon[.]new: route ip[+]net: netlinkrib: (operation not permitted|permission denied)/ {reason="route"}
+        line ~ /listen unix .*: bind: (operation not permitted|permission denied)/ {reason="unix"}
+        END {print reason}'
+}
 start_runtime(){
+    # Link to the operation identity to scope an early exit to this wait.
+    clear_startup_wait
+    ln "$PREFIX/run/operation.lock" "$PREFIX/run/startup-wait" || die 'cannot record daemon readiness request'
+    st_was_running=0;st_log_start=-1
+    daemon_running && st_was_running=1
     case $SERVICE_MODE in
         systemd-*) sc start "$SERVICE_NAME" >/dev/null || die 'could not start managed unit';;
         process)
@@ -202,14 +249,26 @@ start_runtime(){
                 if [ -f "$PREFIX/logs/daemon.log" ] && [ "$(wc -c < "$PREFIX/logs/daemon.log")" -gt 4194304 ];then
                     mv -f "$PREFIX/logs/daemon.log" "$PREFIX/logs/daemon.log.1" || die 'log rotation failed'
                 fi
+                st_log_start=0
+                if [ -f "$PREFIX/logs/daemon.log" ];then st_log_start=$(wc -c < "$PREFIX/logs/daemon.log") || st_log_start=-1;fi
                 nohup sh "$PREFIX/bridge.sh" --prefix "$PREFIX" _daemon </dev/null >> "$PREFIX/logs/daemon.log" 2>&1 &
             fi;;
     esac
     st_deadline=$(($(uptime_seconds)+30))
     while [ "$(uptime_seconds)" -lt "$st_deadline" ];do
-        [ "$(backend)" = Unreachable ] || return 0
+        if [ "$(backend)" != Unreachable ];then clear_startup_wait;return 0;fi
+        if [ -f "$PREFIX/run/startup-exit" ] && [ "$(cat "$PREFIX/run/startup-exit")" = "$OWN_ID" ];then
+            st_reason=$(startup_exit_reason)
+            if [ "$TRANSACTION" -eq 0 ] && [ "$st_was_running" -eq 0 ];then stop_runtime;fi
+            case $st_reason in
+                route) die 'tailscaled exited before readiness: the route monitor reported permission denied';;
+                unix) die 'tailscaled exited before readiness: the local Unix socket reported permission denied';;
+                *) die 'tailscaled exited before its local API was ready; check route monitor and Unix socket support in the daemon log or unit journal';;
+            esac
+        fi
         sleep 1
     done
+    clear_startup_wait
     die 'daemon readiness failed; inspect logs/daemon.log or the unit journal'
 }
 supervise(){
@@ -253,6 +312,15 @@ supervise(){
         "$PREFIX/releases/$sp_active/bin/tailscaled" "$@" &
         CHILD=$!;identity "$CHILD" > "$PREFIX/run/child" || :
         wait "$CHILD";sp_rc=$?;CHILD=;rm -f "$PREFIX/run/child"
+        if ln "$PREFIX/run/startup-wait" "$PREFIX/run/startup-exit" 2>/dev/null;then
+            # Let the waiting caller stop this candidate before another launch.
+            # A dead or stalled caller must not disable supervision.
+            sp_waiter=$(cat "$PREFIX/run/startup-exit" 2>/dev/null || :)
+            sp_ticks=0
+            while [ "$sp_ticks" -lt 10 ] && [ -n "$sp_waiter" ] && [ "$(cat "$PREFIX/run/startup-wait" 2>/dev/null || :)" = "$sp_waiter" ] && alive "$sp_waiter";do
+                sleep 1 & CHILD=$!;wait "$CHILD";CHILD=;sp_ticks=$((sp_ticks+1))
+            done
+        fi
         log "tailscaled exited ($sp_rc); retry in ${sp_delay}s"
         sleep "$sp_delay" & CHILD=$!;wait "$CHILD";CHILD=
         if [ "$(($(uptime_seconds)-sp_start))" -gt 60 ];then sp_delay=1

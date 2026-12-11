@@ -197,10 +197,39 @@ stage_release(){
         while read -r sr_bin sr_source sr_sha;do verify "$NEW_RELEASE/bin/$sr_bin" "$sr_sha";done < "$WORK/binary-records"
     fi
 }
+# Restore only files that this installation writes. Leave private node state,
+# diagnostic logs, and verified release data in place.
+managed_entrypoints(){
+    ep_snapshot=$WORK/old-entrypoints
+    if [ "$1" = save ];then
+        mkdir -p "$ep_snapshot/bin" "$ep_snapshot/ssh-user-bin" || die 'cannot snapshot managed entry points'
+        for ep_dir in bin ssh-user-bin;do
+            [ ! -L "$PREFIX/$ep_dir" ] || die 'entry point directory symlink refused'
+            [ ! -d "$PREFIX/$ep_dir" ] || : > "$ep_snapshot/$ep_dir.existed"
+        done
+    fi
+    for ep_file in bridge.sh bin/cloud-agent bin/tailbridge bin/tailscale bin/podnet bin/tailnet-exec ssh-user-bin/getent ssh-user-bin/id;do
+        if [ "$1" = save ];then
+            [ ! -L "$PREFIX/$ep_file" ] || die 'entry point symlink refused'
+            [ -e "$PREFIX/$ep_file" ] || continue
+            [ -f "$PREFIX/$ep_file" ] && cp -p "$PREFIX/$ep_file" "$ep_snapshot/$ep_file" || die 'cannot snapshot managed entry point'
+        elif [ -f "$ep_snapshot/$ep_file" ];then
+            cp -p "$ep_snapshot/$ep_file" "$PREFIX/$ep_file" || die 'cannot restore managed entry point'
+        else
+            rm -f "$PREFIX/$ep_file" || die 'cannot clear failed entry point'
+        fi
+    done
+    if [ "$1" = restore ];then
+        for ep_dir in bin ssh-user-bin;do
+            [ -f "$ep_snapshot/$ep_dir.existed" ] || rmdir "$PREFIX/$ep_dir" 2>/dev/null || :
+        done
+    fi
+}
 rollback(){
-    log 'activation failed; restoring previous managed installation'
+    [ "$HAD_INSTALL" -eq 0 ] || log 'activation failed; restoring previous managed installation'
     # Cleanup uses the new service record before restoring the old one.
     if [ -f "$PREFIX/installation" ];then stop_runtime;fi
+    managed_entrypoints restore
     if [ "$HAD_INSTALL" -eq 1 ];then
         rb_old_mode=$(sed -n '1p' "$WORK/old-installation")
         [ "$SERVICE_MODE" = "$rb_old_mode" ] || remove_unit
@@ -208,7 +237,6 @@ rollback(){
         cp "$WORK/old-environment" "$PREFIX/environment.sh"
         cp "$WORK/old-active" "$PREFIX/active"
         cp "$WORK/old-installation" "$PREFIX/installation"
-        cp "$WORK/old-bridge" "$PREFIX/bridge.sh"
         load_install
         write_unit
         if [ "$WAS_RUNNING" -eq 1 ];then start_runtime;fi
@@ -225,6 +253,7 @@ cleanup(){
         (rollback) || log 'rollback was incomplete; inspect the preserved installation/logs'
     fi
     if [ "$LOCKED" -eq 1 ];then
+        clear_startup_wait
         if [ "$(cat "$PREFIX/run/operation.lock" 2>/dev/null || :)" = "$OWN_ID" ];then rm -f "$PREFIX/run/operation.lock";fi
     fi
     [ -z "$PREFIX" ] || rm -f "$PREFIX/run/claim.$$"
@@ -232,15 +261,13 @@ cleanup(){
     exit "$cl_rc"
 }
 install_node(){
-    choose_service
     NEW_SERVICE_MODE=$SERVICE_MODE
     if [ -f "$PREFIX/installation" ];then
         HAD_INSTALL=1;load_install
         OLD_SERVICE_MODE=$SERVICE_MODE
         daemon_running && WAS_RUNNING=1
         cp "$PREFIX/config.sh" "$WORK/old-config" && cp "$PREFIX/environment.sh" "$WORK/old-environment" \
-            && cp "$PREFIX/active" "$WORK/old-active" && cp "$PREFIX/installation" "$WORK/old-installation" \
-            && cp "$PREFIX/bridge.sh" "$WORK/old-bridge" || die 'cannot snapshot the previous installation'
+            && cp "$PREFIX/active" "$WORK/old-active" && cp "$PREFIX/installation" "$WORK/old-installation" || die 'cannot snapshot the previous installation'
     else
         SERVICE_NAME=cloud-agent-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n').service
     fi
@@ -251,6 +278,7 @@ install_node(){
         && cmp -s "$PREFIX/config.sh" "$WORK/new-config" && cmp -s "$PREFIX/environment.sh" "$WORK/new-environment" \
         && cmp -s "$SELF" "$PREFIX/bridge.sh";then in_changed=0;fi
     if [ "$in_changed" -eq 1 ];then
+        managed_entrypoints save
         if [ "$HAD_INSTALL" -eq 1 ];then
             stop_runtime
             [ "$OLD_SERVICE_MODE" = "$NEW_SERVICE_MODE" ] || remove_unit
