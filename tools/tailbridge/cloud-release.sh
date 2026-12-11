@@ -287,4 +287,3 @@ verify_bundle(){
     done < "$WORK/binary-records"
     [ "$(awk '{print $1}' "$WORK/binary-records" | sort -u | wc -l | tr -d ' ')" = 3 ] || die 'duplicate bundle binary'
 }
-

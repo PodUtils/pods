@@ -251,4 +251,3 @@ supervise(){
         elif [ "$sp_delay" -lt 16 ];then sp_delay=$((sp_delay*2));else sp_delay=30;fi
     done
 }
-

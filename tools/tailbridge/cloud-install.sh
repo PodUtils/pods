@@ -240,4 +240,3 @@ install_node(){
     printf 'CLI: ';quote "$PREFIX/bin/cloud-agent";printf '\n'
     [ "$NO_LOGIN" -eq 1 ] || configure_up
 }
-

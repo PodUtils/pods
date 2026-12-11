@@ -260,7 +260,6 @@ while [ "$#" -gt 0 ]; do
         *) die "unknown argument: $1";;
     esac
 done
-
 quote(){ printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 valid_sha(){ printf '%s\n' "$1" | awk 'length($0)==64&&$0!~/[^0-9a-f]/{ok=1}END{exit !ok}'; }
 valid_tag(){ case $1 in ''|*[!A-Za-z0-9._-]*) return 1;; esac; }
@@ -550,7 +549,6 @@ verify_bundle(){
     done < "$WORK/binary-records"
     [ "$(awk '{print $1}' "$WORK/binary-records" | sort -u | wc -l | tr -d ' ')" = 3 ] || die 'duplicate bundle binary'
 }
-
 acquire_lock(){
     OWN_ID=$(identity $$) || die 'Linux /proc process identity is required'
     printf '%s\n' "$OWN_ID" > "$PREFIX/run/claim.$$" || die 'cannot create lock claim'
@@ -804,7 +802,6 @@ supervise(){
         elif [ "$sp_delay" -lt 16 ];then sp_delay=$((sp_delay*2));else sp_delay=30;fi
     done
 }
-
 save_environment(){
     if [ -f "$PREFIX/environment.sh" ] && [ "$REFRESH_ENV" -eq 0 ];then
         cp "$PREFIX/environment.sh" "$WORK/new-environment" || die 'cannot preserve environment'
@@ -1047,7 +1044,6 @@ install_node(){
     printf 'CLI: ';quote "$PREFIX/bin/cloud-agent";printf '\n'
     [ "$NO_LOGIN" -eq 1 ] || configure_up
 }
-
 main(){
     [ "$(uname -s)" = Linux ] || die 'Linux is required (podnet is Linux-only)'
     UID_NUM=$(id -u);GID_NUM=$(id -g)
