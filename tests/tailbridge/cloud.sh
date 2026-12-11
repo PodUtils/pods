@@ -98,7 +98,7 @@ if [ "${1:-}" = --version ] || { [ "$kind" = tailscale ] && [ "${1:-}" = version
 if [ "$kind" = podnet ] && [ "${1:-}" = route ];then
     printf '%s\n' "${HTTPS_PROXY:-}" > "$PODNET_RUN_DIR/upstream-proxy"
     printf '%s\n' "${https_proxy:-}" "${HTTP_PROXY:-}" "${http_proxy:-}" "${ALL_PROXY:-}" "${all_proxy:-}" > "$PODNET_RUN_DIR/upstream-other-proxies"
-    printf '%s\n' '{"listen":"tcp://127.0.0.1:18099"}';exit 0
+    printf '{"listen":"%s"}\n' "${MOCK_RELAY_LISTEN:-tcp://127.0.0.1:18099}";exit 0
 fi
 if [ "$kind" = podnet ] && [ "${1:-}" = stop ];then
     printf stopped > "$PODNET_RUN_DIR/stopped";exit 0

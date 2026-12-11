@@ -96,6 +96,36 @@ t_reviewed_default_pins(){
     sh "$SCRIPT" --version | grep -q '^tailbridge 0.1.0$'
     sh "$SCRIPT" cloud version | grep -q '^tailbridge 0.1.0$'
 }
+t_bounded_term_ignored(){
+    sed '/^main$/d' "$SCRIPT" > "$T/controller-functions.sh"
+    set --
+    . "$T/controller-functions.sh"
+    start=$(uptime_seconds)
+    rc=0
+    bounded 1 sh -c 'trap "" TERM;while :;do :;done' || rc=$?
+    [ "$rc" -ne 0 ]
+    [ "$(($(uptime_seconds)-start))" -le 5 ]
+}
+t_relay_readiness_ports(){
+    # Exercise the controller helper without the 30-second install readiness wait.
+    sed '/^main$/d' "$SCRIPT" > "$T/controller-functions.sh"
+    for port in 0 65536 999999;do
+        (
+            set --
+            . "$T/controller-functions.sh"
+            PREFIX=$T/controlled-relay
+            UID_NUM=$(id -u)
+            WORK=$T/relay-port-$port
+            mkdir "$WORK"
+            emit_helpers
+            load_config
+            CONTROL_RELAY=https://relay.invalid
+            MOCK_RELAY_LISTEN=tcp://127.0.0.1:$port;export MOCK_RELAY_LISTEN
+            if start_control_relay;then exit 1;fi
+            test ! -e "$PREFIX/run/control-relay.ready"
+        ) || return 1
+    done
+}
 check cloud-command-namespaces t_namespaces
 check standalone-bundle-and-tailbridge-wrapper t_single_file_bundle
 check previous-bundle-inventory t_legacy_bundle
@@ -106,3 +136,5 @@ check verified-reuse-and-redownload t_redownload_verified_reuse
 check api-digest-mismatch-refused t_api_digest_mismatch
 check metadata-cache-controls t_freshness_headers
 check reviewed-pins-and-dynamic-latest t_reviewed_default_pins
+check bounded-client-ignores-term t_bounded_term_ignored
+check relay-readiness-port-range t_relay_readiness_ports

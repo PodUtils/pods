@@ -138,7 +138,7 @@ YAML
         stop_control_relay;log 'control relay returned invalid readiness';return 1
     fi
     cr_listen=$(jget "$WORK/control-relay.tsv" /listen) || cr_listen=
-    if ! printf '%s\n' "$cr_listen" | awk '/^tcp:\/\/127\.0\.0\.1:[0-9]+$/{ok=1}END{exit !ok}';then
+    if ! printf '%s\n' "$cr_listen" | awk -F: '/^tcp:\/\/127\.0\.0\.1:[0-9]+$/&&$3>=1&&$3<=65535{ok=1}END{exit !ok}';then
         stop_control_relay;log 'control relay returned an unsafe listener';return 1
     fi
     cp "$WORK/control-relay.json" "$PREFIX/run/control-relay.ready" || die 'cannot save relay readiness'
@@ -178,11 +178,14 @@ backend(){
 bounded(){
     bd_limit=$1;shift
     "$@" & bd_child=$!
+    bd_identity=$(identity "$bd_child" 2>/dev/null || :)
     (
         bd_timer=
         trap '[ -z "$bd_timer" ] || kill "$bd_timer" 2>/dev/null;[ -z "$bd_timer" ] || wait "$bd_timer" 2>/dev/null;exit 0' TERM INT
         sleep "$bd_limit" & bd_timer=$!;wait "$bd_timer"
-        kill -TERM "$bd_child" 2>/dev/null || :
+        [ -n "$bd_identity" ] && alive "$bd_identity" && kill -TERM "$bd_child" 2>/dev/null || :
+        sleep 2 & bd_timer=$!;wait "$bd_timer"
+        [ -n "$bd_identity" ] && alive "$bd_identity" && kill -KILL "$bd_child" 2>/dev/null || :
     ) & bd_guard=$!
     if wait "$bd_child";then bd_rc=0;else bd_rc=$?;fi
     kill -TERM "$bd_guard" 2>/dev/null || :
