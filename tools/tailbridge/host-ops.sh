@@ -95,8 +95,8 @@ tb_host_script() {
     return "$tb_hs_rc"
 }
 tb_host_filter() {
-    if command -v stdbuf >/dev/null 2>&1; then stdbuf -o0 tr -d '\r'
-    else tr -d '\r'; fi
+    if command -v stdbuf >/dev/null 2>&1; then exec stdbuf -o0 tr -d '\r'
+    else exec tr -d '\r'; fi
 }
 tb_host_curl() {
     [ "$#" -gt 0 ] || return 2
@@ -122,6 +122,7 @@ tb_host_mount_ok() {
 }
 tb_host_unmount() {
     [ -n "$TBH_MOUNT_DIR" ] || { tb_host_error 'no selected mount point'; return 2; }
+    tb_host_path "$TBH_MOUNT_DIR" && tb_host_ancestors "$TBH_MOUNT_DIR" || { tb_host_error 'unsafe selected mount point'; return 2; }
     if command -v fusermount3 >/dev/null 2>&1; then tb_host_bounded 10 fusermount3 -uz "$TBH_MOUNT_DIR"
     elif command -v fusermount >/dev/null 2>&1; then tb_host_bounded 10 fusermount -uz "$TBH_MOUNT_DIR"
     else tb_host_bounded 10 umount "$TBH_MOUNT_DIR"; fi

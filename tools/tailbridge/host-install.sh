@@ -195,6 +195,7 @@ tb_host_stop_stock() {
     [ "$#" -eq 0 ] || return 2
     tb_host_path "$TBH_PREFIX" || return 2
     [ -f "$TBH_PREFIX/stock.pid" ] || return 0
+    tb_host_private "$TBH_PREFIX" || return 1
     read -r tb_hss_pid tb_hss_ticks tb_hss_boot < "$TBH_PREFIX/stock.pid" || return 1
     case $tb_hss_pid:$tb_hss_ticks in *[!0-9:]*) return 1;; esac
     [ -n "$tb_hss_boot" ] && [ "$tb_hss_boot" = "$(tb_host_stock_boot)" ] || { tb_host_error 'saved stock record has no matching boot identity'; return 1; }
