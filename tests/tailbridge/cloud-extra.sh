@@ -126,6 +126,12 @@ t_relay_readiness_ports(){
         ) || return 1
     done
 }
+t_single_line_errors(){
+    bad=$(printf 'unknown\noption\033[2J')
+    must_fail sh "$SCRIPT" "$bad"
+    [ "$(wc -l < "$T/expected-error" | tr -d ' ')" = 1 ]
+    if LC_ALL=C grep '[[:cntrl:]]' "$T/expected-error";then return 1;fi
+}
 check cloud-command-namespaces t_namespaces
 check standalone-bundle-and-tailbridge-wrapper t_single_file_bundle
 check previous-bundle-inventory t_legacy_bundle
@@ -138,3 +144,4 @@ check metadata-cache-controls t_freshness_headers
 check reviewed-pins-and-dynamic-latest t_reviewed_default_pins
 check bounded-client-ignores-term t_bounded_term_ignored
 check relay-readiness-port-range t_relay_readiness_ports
+check single-line-terminal-safe-errors t_single_line_errors

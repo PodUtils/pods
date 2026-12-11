@@ -169,14 +169,18 @@ CHILD=
 SELF=
 MARKER='# Managed by cloud-agent-bridge v2'
 
-log(){ printf '%s\n' "cloud-agent: $*" >&2; }
+log(){
+    printf '%s\n' "$*" | awk 'BEGIN{printf "cloud-agent: "}
+        {if(NR>1)printf " ";gsub(/[[:cntrl:]]/," ");printf "%s",$0}
+        END{printf "\n"}' >&2
+}
 die(){ log "$*"; exit 1; }
 usage(){
 cat <<'HELP'
 Usage: sh tailbridge [cloud] [COMMAND] [OPTIONS]
        sh tailbridge host COMMAND [OPTIONS]
-Host commands: setup, install, up, sh, ps, curl, doctor, mount, unmount,
-               env, http-connect, keys
+Host commands: setup, install, install-ssh, install-stock, up, sh, ps,
+               curl, doctor, mount, unmount, env, http-connect, keys
 Use 'tailbridge host --help' for host options.
 
 Cloud commands keep the install-cloud-agent.sh interface.
