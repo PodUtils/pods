@@ -1,0 +1,1182 @@
+#!/bin/sh
+# SPDX-License-Identifier: 0BSD
+# Standalone tailbridge. Edit tools/tailbridge and run its build.sh.
+emit_helpers() {
+cat > "$WORK/sha256.awk" << 'BRIDGE_SHA_AWK'
+# SHA-256 using only POSIX awk arithmetic. Input: od -An -v -tu1 FILE.
+# All intermediate integers are <2^36 and exact in IEEE double arithmetic.
+function xor8(a,b, r,p,i) {
+    r=0;p=1
+    for(i=0;i<8;i++){if(a%2!=b%2)r+=p;a=int(a/2);b=int(b/2);p*=2}
+    return r
+}
+function xor32(a,b, r,p,i) {
+    r=0;p=1
+    for(i=0;i<4;i++){r+=X[a%256,b%256]*p;a=int(a/256);b=int(b/256);p*=256}
+    return r
+}
+function and32(a,b){return (a+b-xor32(a,b))/2}
+function rr(a,n){return int(a/P[n])+(a%P[n])*P[32-n]}
+function hexdec(s, r,i){r=0;for(i=1;i<=length(s);i++)r=r*16+index("0123456789abcdef",substr(s,i,1))-1;return r}
+function block( i,a,b,c,d,e,f,g,h,s0,s1,t1,t2,ab) {
+    for(i=0;i<16;i++)W[i]=B[i*4]*16777216+B[i*4+1]*65536+B[i*4+2]*256+B[i*4+3]
+    for(i=16;i<64;i++){
+        s0=xor32(xor32(rr(W[i-15],7),rr(W[i-15],18)),int(W[i-15]/8))
+        s1=xor32(xor32(rr(W[i-2],17),rr(W[i-2],19)),int(W[i-2]/1024))
+        W[i]=(W[i-16]+s0+W[i-7]+s1)%M
+    }
+    a=H[0];b=H[1];c=H[2];d=H[3];e=H[4];f=H[5];g=H[6];h=H[7]
+    for(i=0;i<64;i++){
+        s1=xor32(xor32(rr(e,6),rr(e,11)),rr(e,25))
+        t1=(h+s1+xor32(g,and32(e,xor32(f,g)))+K[i]+W[i])%M
+        s0=xor32(xor32(rr(a,2),rr(a,13)),rr(a,22));ab=xor32(a,b)
+        t2=(s0+xor32(and32(a,b),and32(c,ab)))%M
+        h=g;g=f;f=e;e=(d+t1)%M;d=c;c=b;b=a;a=(t1+t2)%M
+    }
+    H[0]=(H[0]+a)%M;H[1]=(H[1]+b)%M;H[2]=(H[2]+c)%M;H[3]=(H[3]+d)%M
+    H[4]=(H[4]+e)%M;H[5]=(H[5]+f)%M;H[6]=(H[6]+g)%M;H[7]=(H[7]+h)%M
+}
+function addbyte(v){B[N++]=v;if(N==64){block();N=0}}
+BEGIN {
+    M=4294967296;P[0]=1;for(i=1;i<=32;i++)P[i]=P[i-1]*2
+    for(i=0;i<256;i++)for(j=0;j<256;j++)X[i,j]=xor8(i,j)
+    split("6a09e667 bb67ae85 3c6ef372 a54ff53a 510e527f 9b05688c 1f83d9ab 5be0cd19",T," ")
+    for(i=0;i<8;i++)H[i]=hexdec(T[i+1])
+    split("428a2f98 71374491 b5c0fbcf e9b5dba5 3956c25b 59f111f1 923f82a4 ab1c5ed5 d807aa98 12835b01 243185be 550c7dc3 72be5d74 80deb1fe 9bdc06a7 c19bf174 e49b69c1 efbe4786 0fc19dc6 240ca1cc 2de92c6f 4a7484aa 5cb0a9dc 76f988da 983e5152 a831c66d b00327c8 bf597fc7 c6e00bf3 d5a79147 06ca6351 14292967 27b70a85 2e1b2138 4d2c6dfc 53380d13 650a7354 766a0abb 81c2c92e 92722c85 a2bfe8a1 a81a664b c24b8b70 c76c51a3 d192e819 d6990624 f40e3585 106aa070 19a4c116 1e376c08 2748774c 34b0bcb5 391c0cb3 4ed8aa4a 5b9cca4f 682e6ff3 748f82ee 78a5636f 84c87814 8cc70208 90befffa a4506ceb bef9a3f7 c67178f2",T," ")
+    for(i=0;i<64;i++)K[i]=hexdec(T[i+1])
+    N=0;TOTAL=0
+}
+{for(z=1;z<=NF;z++){if($z!~/^[0-9]+$/||$z>255){BAD=1;exit 1};TOTAL++;addbyte($z+0)}}
+END {
+    if(BAD)exit 1
+    HI=int(TOTAL/536870912);LO=(TOTAL*8)%M
+    addbyte(128);while(N!=56)addbyte(0)
+    for(z=3;z>=0;z--)addbyte(int(HI/P[z*8])%256)
+    for(z=3;z>=0;z--)addbyte(int(LO/P[z*8])%256)
+    for(z=0;z<8;z++)for(q=3;q>=0;q--)printf "%02x",int(H[z]/P[q*8])%256
+    printf "\n"
+}
+BRIDGE_SHA_AWK
+cat > "$WORK/json.awk" << 'BRIDGE_JSON_AWK'
+# Strict JSON parser; emits JSON-pointer<TAB>type<TAB>escaped scalar.
+# Strings use line-safe escapes in output; ASCII unicode escapes are decoded.
+# Non-ASCII codepoints become '?' (selected release IDs/URLs must be ASCII).
+function fail(){BAD=1;exit 1}
+function ws(){while(substr(S,I,1)~/[ \t\r\n]/&&I<=length(S))I++}
+function hex(s, r,k,x){r=0;for(k=1;k<=length(s);k++){x=index("0123456789abcdef",tolower(substr(s,k,1)));if(!x)fail();r=r*16+x-1}return r}
+function string( c,r,u,n){
+    if(substr(S,I++,1)!="\"")fail();r=""
+    while(I<=length(S)){
+        c=substr(S,I++,1)
+        if(c=="\"")return r
+        if(c=="\\"){
+            c=substr(S,I++,1)
+            if(c=="u"){
+                u=substr(S,I,4);if(length(u)!=4)fail();I+=4;n=hex(u)
+                if(n==0)r=r "\\u0000"
+                else if(n<128)r=r sprintf("%c",n)
+                else r=r "?"
+            }else if(c=="n")r=r "\n"
+            else if(c=="r")r=r "\r"
+            else if(c=="t")r=r "\t"
+            else if(c=="b")r=r sprintf("%c",8)
+            else if(c=="f")r=r sprintf("%c",12)
+            else if(c=="\""||c=="\\"||c=="/")r=r c
+            else fail()
+        }else{if(c~/[[:cntrl:]]/)fail();r=r c}
+    }
+    fail()
+}
+function esc(s){gsub(/\\/,"\\\\",s);gsub(/\t/,"\\t",s);gsub(/\r/,"\\r",s);gsub(/\n/,"\\n",s);return s}
+function keyesc(s){gsub(/~/,"~0",s);gsub(/\//,"~1",s);return esc(s)}
+function emit(path,type,s){print path "\t" type "\t" esc(s)}
+function value(path,depth, c,k,n,start,t){
+    if(depth>128)fail();ws();c=substr(S,I,1)
+    if(c=="{"){
+        I++;ws();if(substr(S,I,1)=="}"){I++;return}
+        while(1){ws();k=string();ws();if(substr(S,I++,1)!=":")fail();value(path "/" keyesc(k),depth+1);ws();c=substr(S,I++,1);if(c=="}")return;if(c!=",")fail()}
+    }else if(c=="["){
+        I++;n=0;ws();if(substr(S,I,1)=="]"){I++;return}
+        while(1){value(path "/" n++,depth+1);ws();c=substr(S,I++,1);if(c=="]")return;if(c!=",")fail()}
+    }else if(c=="\""){t=string();emit(path,"string",t)}
+    else if(c=="t"&&substr(S,I,4)=="true"){I+=4;emit(path,"boolean","true")}
+    else if(c=="f"&&substr(S,I,5)=="false"){I+=5;emit(path,"boolean","false")}
+    else if(c=="n"&&substr(S,I,4)=="null"){I+=4;emit(path,"null","null")}
+    else{
+        t=substr(S,I)
+        if(!match(t,/^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?/))fail()
+        n=RLENGTH;emit(path,"number",substr(t,1,n));I+=n
+    }
+}
+{S=S $0 "\n"}
+END{if(!BAD){I=1;value("",0);ws();if(I<=length(S))fail()}}
+BRIDGE_JSON_AWK
+}
+# SPDX-License-Identifier: 0BSD
+# The default command keeps the standalone cloud installer interface.
+case ${1:-} in cloud|agent) shift;; esac
+case ${1:-} in
+    version|--version|-V) printf '%s\n' 'tailbridge 0.1.0';exit 0;;
+    host)
+        shift
+        tailbridge_host_dispatch "$@"
+        exit $?;;
+esac
+# The release transport and runtime controller use only POSIX shell utilities.
+set -u
+LC_ALL=C
+export LC_ALL
+umask 077
+VERSION=2
+DEFAULT_PODNET_TAG=v0.4.0-beta.25
+DEFAULT_TAILSCALE_TAG=tailscale-ws-1.106.4.4
+PREFIX=
+COMMAND=install
+OPERAND=
+BUNDLE=
+OUTPUT=
+PODNET_TAG=
+TAILSCALE_TAG=
+FORCE_LATEST=0
+REFRESH_SUMS=0
+OFFLINE=0
+REDOWNLOAD=0
+LOCK_SHA=
+PERSISTENCE=auto
+PERSIST_EXPLICIT=0
+NO_LOGIN=0
+AUTH_TIMEOUT=90
+HASH_BACKEND=auto
+ARCH_OPTION=
+OPT_HOSTNAME=
+OPT_TAGS=
+OPT_SSH=
+OPT_DNS=
+OPT_EXIT=
+REFRESH_ENV=0
+OPT_WS=
+OPT_REGION=
+OPT_FALLBACK=
+OPT_CONTROL_RELAY=
+OPT_EPHEMERAL=
+REQUIRE_SIGNATURE=0
+WORK=
+LOCKED=0
+TRANSACTION=0
+HAD_INSTALL=0
+WAS_RUNNING=0
+CHILD=
+SELF=
+MARKER='# Managed by cloud-agent-bridge v2'
+
+log(){ printf '%s\n' "cloud-agent: $*" >&2; }
+die(){ log "$*"; exit 1; }
+usage(){
+cat <<'HELP'
+Usage: sh tailbridge [cloud] [COMMAND] [OPTIONS]
+       sh tailbridge host COMMAND [OPTIONS]
+Host commands: setup, install, up, sh, ps, curl, doctor, mount, unmount,
+               env, http-connect, keys
+Use 'tailbridge host --help' for host options.
+
+Cloud commands keep the install-cloud-agent.sh interface.
+Fresh installs use podnet v0.4.0-beta.25 and tailscale-ws-1.106.4.4.
+Installed and bundle versions stay selected. Use --latest to select new versions.
+Commands: install (default), prepare, plan, repair, start, stop, up,
+          status, env, uninstall, hash FILE, version
+  --prefix DIR              private node directory (root/rootless defaults)
+  --latest                  force live latest releases, fresh checksum manifests
+  --refresh-checksums        refresh manifests for selected/bundled/installed tags
+  --redownload              bypass hash-verified installed binary reuse
+  --podnet-tag TAG           select a published podnet version (betas supported)
+  --tailscale-tag TAG        select a patched tailscale-ws numeric version
+  --bundle DIR              use a pinned, relocatable payload bundle
+  --offline                 prohibit download/lookup; requires --bundle for install
+  --lock-sha256 HEX          trusted SHA-256 pin of bundle/BUNDLE.sha256
+  --output DIR              prepare destination (must not exist)
+  --arch ARCH               prepare/plan architecture; install is native only
+  --persistence auto|required|none
+  --hostname NAME           stable DNS label (saved on first installation)
+  --tags TAGS               default tag:cloud-agents
+  --ssh / --no-ssh           default enabled; rootless serves its own uid only
+  --accept-dns / --no-accept-dns   default false
+  --exit-node / --no-exit-node     default false (advertisement only)
+  --derp-ws-regions IDS --prefer-derp-region ID
+  --derp-ws-fallback off|on|auto
+  --control-relay HTTPS_URL  opt-in WebSocket/TCP relay for Tailscale transport
+  --no-control-relay         remove that saved transport selection
+  --ephemeral               memory-only node identity; auto-remove on shutdown
+  --persistent-identity     durable node identity (default)
+  --refresh-environment      recapture proxy/CA variables for daemon persistence
+  --no-login                install/start only; no browser enrollment request
+  --auth-timeout SECONDS     default 90; pending approval exits 2
+  --require-signature        require an existing cosign verifier
+  --hash-backend auto|awk    auto: native SHA-256 or portable POSIX awk fallback
+
+Linux + POSIX utilities + curl OR wget. No Python, jq, package manager,
+compiler, or external SHA-256 utility is required. A POSIX awk SHA-256
+fallback is included; native hash tools are used when available.
+Exit codes: 0 complete; 1 failure; 2 login approval pending or disconnected.
+HELP
+}
+needarg(){ [ "$#" -ge 2 ] || die "missing argument for $1"; }
+while [ "$#" -gt 0 ]; do
+    case $1 in
+        install|prepare|plan|repair|start|stop|up|status|env|uninstall|_daemon) COMMAND=$1;shift;;
+        hash) COMMAND=hash;needarg "$@";OPERAND=$2;shift 2;;
+        --prefix) needarg "$@";PREFIX=$2;shift 2;;
+        --bundle) needarg "$@";BUNDLE=$2;shift 2;;
+        --output) needarg "$@";OUTPUT=$2;shift 2;;
+        --podnet-tag) needarg "$@";PODNET_TAG=$2;shift 2;;
+        --tailscale-tag) needarg "$@";TAILSCALE_TAG=$2;shift 2;;
+        --latest) FORCE_LATEST=1;shift;;
+        --refresh-checksums) REFRESH_SUMS=1;shift;;
+        --offline) OFFLINE=1;shift;;
+        --redownload) REDOWNLOAD=1;shift;;
+        --lock-sha256) needarg "$@";LOCK_SHA=$2;shift 2;;
+        --persistence) needarg "$@";PERSISTENCE=$2;PERSIST_EXPLICIT=1;shift 2;;
+        --hostname) needarg "$@";OPT_HOSTNAME=$2;shift 2;;
+        --tags) needarg "$@";OPT_TAGS=$2;shift 2;;
+        --ssh) OPT_SSH=true;shift;;
+        --no-ssh) OPT_SSH=false;shift;;
+        --accept-dns) OPT_DNS=true;shift;;
+        --no-accept-dns) OPT_DNS=false;shift;;
+        --exit-node) OPT_EXIT=true;shift;;
+        --no-exit-node) OPT_EXIT=false;shift;;
+        --no-login) NO_LOGIN=1;shift;;
+        --auth-timeout) needarg "$@";AUTH_TIMEOUT=$2;shift 2;;
+        --hash-backend) needarg "$@";HASH_BACKEND=$2;shift 2;;
+        --arch) needarg "$@";ARCH_OPTION=$2;shift 2;;
+        --refresh-environment) REFRESH_ENV=1;shift;;
+        --derp-ws-regions) needarg "$@";OPT_WS=$2;shift 2;;
+        --prefer-derp-region) needarg "$@";OPT_REGION=$2;shift 2;;
+        --derp-ws-fallback) needarg "$@";OPT_FALLBACK=$2;shift 2;;
+        --control-relay) needarg "$@";OPT_CONTROL_RELAY=$2;shift 2;;
+        --no-control-relay) OPT_CONTROL_RELAY=off;shift;;
+        --ephemeral) OPT_EPHEMERAL=true;shift;;
+        --persistent-identity) OPT_EPHEMERAL=false;shift;;
+        --require-signature) REQUIRE_SIGNATURE=1;shift;;
+        --help|-h) usage;exit 0;;
+        *) die "unknown argument: $1";;
+    esac
+done
+
+quote(){ printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+valid_sha(){ printf '%s\n' "$1" | awk 'length($0)==64&&$0!~/[^0-9a-f]/{ok=1}END{exit !ok}'; }
+valid_tag(){ case $1 in ''|*[!A-Za-z0-9._-]*) return 1;; esac; }
+valid_ts_tag(){ printf '%s\n' "$1" | awk '/^tailscale-ws-[0-9]+(\.[0-9]+)*$/{ok=1}END{exit !ok}'; }
+uptime_seconds(){ IFS=' ' read -r clock_up clock_rest < /proc/uptime || return 1;printf '%s\n' "${clock_up%%.*}"; }
+identity(){
+    [ -r "/proc/$1/stat" ] || return 1
+    pi_start=$(sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | awk '$1!="Z"{print $20}')
+    [ -n "$pi_start" ] || return 1
+    IFS= read -r pi_boot < /proc/sys/kernel/random/boot_id || return 1
+    printf '%s %s %s\n' "$1" "$pi_start" "$pi_boot"
+}
+alive(){
+    case $1 in ''|*[!0-9a-fA-F\ -]*) return 1;; esac
+    set -- $1
+    [ "$#" -eq 3 ] || return 1
+    [ "$(identity "$1" 2>/dev/null || :)" = "$1 $2 $3" ]
+}
+owned_dir(){
+    [ ! -L "$1" ] || die "symlink directory refused: $1"
+    [ -d "$1" ] || mkdir -p "$1" || die "cannot create $1"
+    od_info=$(ls -ldn "$1") || die "cannot inspect $1"
+    set -- $od_info
+    [ "$3" = "$UID_NUM" ] || die 'directory belongs to another uid'
+    od_mode=$1
+    [ "$(printf '%s' "$od_mode" | cut -c6,9)" = '--' ] || die 'directory is group/world writable'
+}
+check_ancestors(){
+    ca_path=$1
+    while [ "$ca_path" != / ]; do
+        [ ! -L "$ca_path" ] || die "symlink path refused: $ca_path"
+        if [ -d "$ca_path" ]; then
+            ca_info=$(ls -ldn "$ca_path") || die 'cannot inspect prefix ancestors'
+            set -- $ca_info
+            if [ "$(printf '%s' "$1" | cut -c6,9)" != '--' ]; then
+                case $1:$3 in ?????????t*:0|?????????T*:0) :;; *) die "writable ancestor refused: $ca_path";; esac
+            fi
+        fi
+        ca_path=$(dirname "$ca_path")
+    done
+}
+absolute_dir(){
+    case $1 in /*) ad_path=$1;; *) ad_path=$PWD/$1;; esac
+    case $ad_path in *'
+'*|*'
+'*) die 'newlines are not supported in paths';; esac
+    # Avoid symlink aliases and dot components in the private state path.
+    printf '%s\n' "$ad_path" | awk 'BEGIN{FS="/"}{for(i=1;i<=NF;i++)if($i==".."||$i==".")exit 1}' || die 'use a normalized absolute path (no . or .. components)'
+    printf '%s\n' "${ad_path%/}"
+}
+
+sha256(){
+    [ -f "$1" ] && [ -r "$1" ] || die "cannot hash $1"
+    case $HASH_TOOL in
+        sha256sum) sha256sum "$1" | awk '{print $1}';;
+        shasum) shasum -a 256 "$1" | awk '{print $1}';;
+        openssl) openssl dgst -sha256 "$1" | awk '{print $NF}';;
+        awk) od -An -v -tu1 "$1" | awk -f "$WORK/sha256.awk";;
+    esac
+}
+verify(){ valid_sha "$2" || die "invalid SHA-256 for $1"; [ "$(sha256 "$1")" = "$2" ] || die "SHA-256 mismatch: $1"; }
+json_parse(){ awk -f "$WORK/json.awk" "$1" > "$2" || die "invalid JSON in $1"; }
+jget(){ awk -F '\t' -v p="$2" '$1==p{n++;v=$3}END{if(n==1)print v;else exit 1}' "$1"; }
+download(){
+    [ "$OFFLINE" -eq 0 ] || die 'offline mode prohibits downloads'
+    dl_url=$1;dl_original=$1;dl_file=$2;dl_optional=${3:-0}
+    case $dl_url in https://*) :;; *) die 'only HTTPS is permitted';; esac
+    case $dl_url in *\?*) dl_sep='&';; *) dl_sep='?';; esac
+    dl_url="${dl_url}${dl_sep}bridge_fresh=$(date -u +%Y%m%d%H%M%S)-$$-$FETCH_COUNT"
+    FETCH_COUNT=$((FETCH_COUNT+1))
+    rm -f "$dl_file.part"
+    if [ "$TRANSPORT" = curl ]; then
+        if dl_http=$(curl --fail --location --silent --show-error --retry 2 --connect-timeout 20 --max-time 180 \
+            --proto '=https' --proto-redir '=https' \
+            -H 'Cache-Control: no-cache, no-store' -H 'Pragma: no-cache' \
+            -H 'User-Agent: cloud-agent-bridge/2' -w '%{http_code}' -o "$dl_file.part" "$dl_url");then :
+        else
+            [ "$dl_optional" -ne 1 ] || [ "$dl_http" != 404 ] || return 3
+            die "download failed: ${1%%\?*} (HTTP $dl_http)"
+        fi
+    else
+        # HTTPS entry points and GitHub's HTTPS asset redirects. Certificate checking stays enabled.
+        # Short flags are shared by GNU wget and BusyBox wget. The server
+        # response log is private and is inspected for HTTPS downgrade redirects.
+        set -- wget -q -S -T 60 --header='Cache-Control: no-cache, no-store' \
+            --header='Pragma: no-cache' --header='User-Agent: cloud-agent-bridge/2'
+        if [ -n "${SSL_CERT_FILE:-}" ];then
+            dl_wget_help=$(wget --help 2>&1 || :)
+            case $dl_wget_help in *--ca-certificate*) set -- "$@" "--ca-certificate=$SSL_CERT_FILE";; esac
+        fi
+        if "$@" -O "$dl_file.part" "$dl_url" 2> "$WORK/wget-response";then :
+        else
+            dl_http=$(awk '/^[[:space:]]*HTTP\/[0-9.]+ /{s=$2}END{print s}' "$WORK/wget-response")
+            [ "$dl_optional" -ne 1 ] || [ "$dl_http" != 404 ] || return 3
+            if [ -z "$dl_http" ] && [ -n "${HTTPS_PROXY:-${https_proxy:-${HTTP_PROXY:-${http_proxy:-}}}}" ];then
+                log 'wget failed before HTTP headers; check proxy connectivity and CA trust (some BusyBox wget builds lack HTTPS CONNECT); a verified offline bundle is supported'
+            fi
+            die "download failed: ${dl_original%%\?*} (HTTP $dl_http)"
+        fi
+        awk 'tolower($1)=="location:"&&tolower($2)~/^http:\/\//{bad=1}END{exit bad}' "$WORK/wget-response" || die 'HTTPS downgrade redirect refused'
+    fi
+    mv "$dl_file.part" "$dl_file" || die 'cannot commit download'
+}
+api(){ download "https://api.github.com/repos/$1" "$2.json";json_parse "$2.json" "$2.tsv"; }
+select_default_tags(){
+    [ "$FORCE_LATEST" -eq 0 ] || return 0
+    sd_pod=$DEFAULT_PODNET_TAG;sd_ts=$DEFAULT_TAILSCALE_TAG
+    if [ -n "$PREFIX" ] && [ -f "$PREFIX/active" ];then
+        sd_active=$(cat "$PREFIX/active")
+        valid_sha "$sd_active" || die 'invalid installed release pointer'
+        sd_pod=$(manifest_value "$PREFIX/releases/$sd_active" podnet) || die 'invalid installed podnet pin'
+        sd_ts=$(manifest_value "$PREFIX/releases/$sd_active" tailscale) || die 'invalid installed Tailscale pin'
+        valid_tag "$sd_pod" && valid_ts_tag "$sd_ts" || die 'invalid installed release pins'
+    fi
+    [ -n "$PODNET_TAG" ] || PODNET_TAG=$sd_pod
+    [ -n "$TAILSCALE_TAG" ] || TAILSCALE_TAG=$sd_ts
+}
+resolve_podnet(){
+    if [ -n "$PODNET_TAG" ]; then valid_tag "$PODNET_TAG" || die 'invalid podnet tag';return;fi
+    api 'PodUtils/podnet/releases?per_page=100' "$WORK/pod-releases"
+    PODNET_TAG=$(awk -F '\t' '
+        $1~/^\/[0-9]+\/tag_name$/{split($1,a,"/");tag[a[2]]=$3}
+        $1~/^\/[0-9]+\/draft$/{split($1,a,"/");draft[a[2]]=$3}
+        $1~/^\/[0-9]+\/published_at$/&&$2=="string"{split($1,a,"/");pub[a[2]]=$3}
+        END{for(i in tag)if(draft[i]=="false"&&pub[i]>newest&&tag[i]~/^v[0-9][A-Za-z0-9._-]*$/){newest=pub[i];best=tag[i]}if(best!="")print best;else exit 1}' "$WORK/pod-releases.tsv") || die 'no published podnet release'
+}
+resolve_tailscale(){
+    if [ -n "$TAILSCALE_TAG" ]; then valid_ts_tag "$TAILSCALE_TAG" || die 'select a patched tailscale-ws numeric tag';return;fi
+    api 'PodUtils/static-pkgs/git/matching-refs/tags/tailscale-ws-' "$WORK/ts-refs"
+    awk -F '\t' '$1~/^\/[0-9]+\/ref$/&&$3~/^refs\/tags\/tailscale-ws-[0-9]+(\.[0-9]+)*$/{sub(/^refs\/tags\//,"",$3);print $3}' "$WORK/ts-refs.tsv" > "$WORK/ts-tags"
+    # Numeric comparison including the package revision, without non-POSIX sort -V.
+    awk 'function newer(a,b, A,B,n,m,i){n=split(a,A,".");m=split(b,B,".");for(i=1;i<=n||i<=m;i++){if((A[i]+0)>(B[i]+0))return 1;if((A[i]+0)<(B[i]+0))return 0}return 0}
+        {x=$0;sub(/^tailscale-ws-/,"",x);tag[x]=$0}
+        END{for(k in tag){best="";for(j in tag)if(tag[j]!=""&&(best==""||newer(j,best)))best=j;if(best!=""){print tag[best];tag[best]=""}}}' "$WORK/ts-tags" > "$WORK/ts-sorted"
+    while IFS= read -r rt_tag; do
+        # A tag can be pushed before its release is published. Only a 404 or a
+        # positively identified draft is skipped; transport/policy errors fail.
+        if download "https://api.github.com/repos/PodUtils/static-pkgs/releases/tags/$rt_tag" "$WORK/ts-candidate.json" 1;then
+            json_parse "$WORK/ts-candidate.json" "$WORK/ts-candidate.tsv"
+            rt_pub=$(jget "$WORK/ts-candidate.tsv" /published_at) || die 'candidate release has no publication field'
+            if [ "$(jget "$WORK/ts-candidate.tsv" /draft)" = false ] && [ -n "$rt_pub" ] && [ "$rt_pub" != null ];then
+                TAILSCALE_TAG=$rt_tag
+                return
+            fi
+        fi
+    done < "$WORK/ts-sorted"
+    die 'no patched Tailscale tags found'
+}
+release_metadata(){
+    rm_repo=$1;rm_tag=$2;rm_out=$3
+    valid_tag "$rm_tag" || die 'invalid release tag'
+    api "$rm_repo/releases/tags/$rm_tag" "$rm_out"
+    [ "$(jget "$rm_out.tsv" /tag_name)" = "$rm_tag" ] || die 'release tag mismatch'
+    [ "$(jget "$rm_out.tsv" /draft)" = false ] || die 'draft release refused'
+    rm_pub=$(jget "$rm_out.tsv" /published_at) || die 'release has no publication field'
+    [ -n "$rm_pub" ] && [ "$rm_pub" != null ] || die 'unpublished release refused'
+}
+asset_info(){
+    awk -F '\t' -v name="$2" '
+        $1~/^\/assets\/[0-9]+\/name$/{split($1,a,"/");names[a[3]]=$3}
+        $1~/^\/assets\/[0-9]+\/browser_download_url$/{split($1,a,"/");urls[a[3]]=$3}
+        $1~/^\/assets\/[0-9]+\/digest$/{split($1,a,"/");digests[a[3]]=$3}
+        END{for(i in names)if(names[i]==name){n++;u=urls[i];d=digests[i]}if(n!=1||u=="")exit 1;print u;print d}' "$1" > "$WORK/asset-info" || die "missing/duplicate release asset: $2"
+    ASSET_URL=$(sed -n '1p' "$WORK/asset-info")
+    ASSET_DIGEST=$(sed -n '2p' "$WORK/asset-info")
+    case $ASSET_URL in "https://github.com/$3/releases/download/$4/"*) :;; *) die 'unexpected asset URL';; esac
+    case $ASSET_DIGEST in sha256:*) valid_sha "${ASSET_DIGEST#sha256:}" || die 'bad API asset digest';; ''|null) :;; *) die 'unknown API asset digest';; esac
+}
+checksum_entry(){
+    awk -v name="$2" 'length($1)==64&&$1!~/[^0-9a-fA-F]/{x=$2;sub(/^\*/,"",x);if(NF==2&&x==name){n++;v=tolower($1)}}END{if(n==1)print v;else exit 1}' "$1"
+}
+check_signature(){
+    if command -v cosign >/dev/null 2>&1; then
+        if [ "$4" = offline ];then
+            cosign verify-blob --offline --bundle "$1/SHA256SUMS.sigstore.json" \
+                --certificate-identity "https://github.com/$2/.github/workflows/release.yml@refs/tags/$3" \
+                --certificate-oidc-issuer https://token.actions.githubusercontent.com "$1/SHA256SUMS" >/dev/null || die 'signature verification failed'
+        else
+            cosign verify-blob --bundle "$1/SHA256SUMS.sigstore.json" \
+                --certificate-identity "https://github.com/$2/.github/workflows/release.yml@refs/tags/$3" \
+                --certificate-oidc-issuer https://token.actions.githubusercontent.com "$1/SHA256SUMS" >/dev/null || die 'signature verification failed'
+        fi
+    elif [ "$REQUIRE_SIGNATURE" -eq 1 ];then die '--require-signature needs cosign';fi
+}
+download_package(){
+    dp_group=$1;dp_repo=$2;dp_tag=$3;shift 3
+    dp_dir=$PAYLOAD/$dp_group
+    mkdir "$dp_dir" || die 'cannot stage package'
+    release_metadata "$dp_repo" "$dp_tag" "$WORK/$dp_group-release"
+    cp "$WORK/$dp_group-release.json" "$dp_dir/release.json" || die 'cannot save metadata'
+    for dp_aux in SHA256SUMS SHA256SUMS.sigstore.json; do
+        asset_info "$WORK/$dp_group-release.tsv" "$dp_aux" "$dp_repo" "$dp_tag"
+        download "$ASSET_URL" "$dp_dir/$dp_aux"
+        case $ASSET_DIGEST in sha256:*) verify "$dp_dir/$dp_aux" "${ASSET_DIGEST#sha256:}";; esac
+    done
+    check_signature "$dp_dir" "$dp_repo" "$dp_tag" online
+    for dp_pair do
+        dp_binary=${dp_pair%%:*};dp_name=${dp_pair#*:}
+        dp_sha=$(checksum_entry "$dp_dir/SHA256SUMS" "$dp_name") || die "missing/duplicate checksum: $dp_name"
+        asset_info "$WORK/$dp_group-release.tsv" "$dp_name" "$dp_repo" "$dp_tag"
+        case $ASSET_DIGEST in sha256:*) [ "${ASSET_DIGEST#sha256:}" = "$dp_sha" ] || die 'API digest and checksum manifest disagree';; esac
+        dp_cached=
+        if [ "$REDOWNLOAD" -eq 0 ] && [ -n "$PREFIX" ] && [ -f "$PREFIX/active" ];then
+            dp_active=$(cat "$PREFIX/active")
+            if valid_sha "$dp_active" && [ -f "$PREFIX/releases/$dp_active/bin/$dp_binary" ];then
+                dp_candidate=$PREFIX/releases/$dp_active/bin/$dp_binary
+                [ "$(sha256 "$dp_candidate")" != "$dp_sha" ] || dp_cached=$dp_candidate
+            fi
+        fi
+        if [ -n "$dp_cached" ];then
+            cp "$dp_cached" "$dp_dir/$dp_name" || die 'cannot reuse verified binary'
+        else download "$ASSET_URL" "$dp_dir/$dp_name";fi
+        verify "$dp_dir/$dp_name" "$dp_sha"
+        printf 'binary\t%s\t%s/%s\t%s\n' "$dp_binary" "$dp_group" "$dp_name" "$dp_sha" >> "$PAYLOAD/manifest.tsv"
+    done
+}
+write_bundle_lock(){
+    (cd "$PAYLOAD" || exit 1
+        printf '%s\n' manifest.tsv install-cloud-agent.sh tailbridge
+        find podnet tailscale -type f -print
+    ) | LC_ALL=C sort > "$WORK/lock-names" || die 'cannot enumerate bundle'
+    : > "$PAYLOAD/BUNDLE.sha256"
+    while IFS= read -r wb_name;do
+        wb_sha=$(sha256 "$PAYLOAD/$wb_name") || die 'cannot hash bundle'
+        printf '%s  %s\n' "$wb_sha" "$wb_name" >> "$PAYLOAD/BUNDLE.sha256"
+    done < "$WORK/lock-names"
+}
+prepare_payload(){
+    resolve_podnet;resolve_tailscale
+    mkdir "$PAYLOAD" || die 'cannot create payload directory'
+    printf 'schema\t2\narch\t%s\npodnet\t%s\ntailscale\t%s\n' "$ARCH" "$PODNET_TAG" "$TAILSCALE_TAG" > "$PAYLOAD/manifest.tsv"
+    download_package podnet PodUtils/podnet "$PODNET_TAG" "podnet:podnet-$RUST_ARCH"
+    download_package tailscale PodUtils/static-pkgs "$TAILSCALE_TAG" "tailscale:tailscale-$ARCH-Linux-full" "tailscaled:tailscaled-$ARCH-Linux-full"
+    cp "$SELF" "$PAYLOAD/install-cloud-agent.sh" || die 'cannot include bootstrap'
+    cp "$SELF" "$PAYLOAD/tailbridge" || die 'cannot include tailbridge'
+    write_bundle_lock
+}
+manifest_value(){ awk -F '\t' -v key="$2" '$1==key{n++;v=$2}END{if(n==1)print v;else exit 1}' "$1/manifest.tsv"; }
+load_bundle_tags(){
+    [ -f "$1/manifest.tsv" ] || die 'bundle has no manifest.tsv'
+    PODNET_TAG=$(manifest_value "$1" podnet) || die 'invalid podnet tag record'
+    TAILSCALE_TAG=$(manifest_value "$1" tailscale) || die 'invalid Tailscale tag record'
+    valid_tag "$PODNET_TAG" && valid_ts_tag "$TAILSCALE_TAG" || die 'invalid bundle version selection'
+}
+verify_bundle(){
+    vb_dir=$1
+    [ ! -L "$vb_dir" ] && [ -d "$vb_dir" ] || die 'bundle directory must not be a symlink'
+    [ "$(manifest_value "$vb_dir" schema)" = 2 ] || die 'bundle schema mismatch'
+    [ "$(manifest_value "$vb_dir" arch)" = "$ARCH" ] || die 'bundle architecture mismatch'
+    load_bundle_tags "$vb_dir"
+    [ -f "$vb_dir/BUNDLE.sha256" ] && [ ! -L "$vb_dir/BUNDLE.sha256" ] || die 'bundle lock missing/unsafe'
+    [ -z "$LOCK_SHA" ] || verify "$vb_dir/BUNDLE.sha256" "$LOCK_SHA"
+    printf '%s\n' manifest.tsv install-cloud-agent.sh podnet/release.json podnet/SHA256SUMS podnet/SHA256SUMS.sigstore.json \
+        "podnet/podnet-$RUST_ARCH" tailscale/release.json tailscale/SHA256SUMS tailscale/SHA256SUMS.sigstore.json \
+        "tailscale/tailscale-$ARCH-Linux-full" "tailscale/tailscaled-$ARCH-Linux-full" > "$WORK/expected-list"
+    # Old bundles have only the compatibility name.
+    if [ -e "$vb_dir/tailbridge" ] || [ -L "$vb_dir/tailbridge" ];then
+        printf '%s\n' tailbridge >> "$WORK/expected-list"
+    fi
+    sort "$WORK/expected-list" > "$WORK/expected-files"
+    awk 'NF!=2||length($1)!=64||$1~/[^0-9a-f]/{exit 1}{print $2}' "$vb_dir/BUNDLE.sha256" | sort > "$WORK/actual-files"
+    cmp -s "$WORK/expected-files" "$WORK/actual-files" || die 'bundle file inventory mismatch'
+    while read -r vb_sha vb_path;do
+        [ ! -L "$vb_dir/$vb_path" ] || die 'bundle symlink refused'
+        case $vb_path in podnet/*) [ ! -L "$vb_dir/podnet" ] || die 'bundle directory symlink refused';;
+            tailscale/*) [ ! -L "$vb_dir/tailscale" ] || die 'bundle directory symlink refused';; esac
+        verify "$vb_dir/$vb_path" "$vb_sha"
+    done < "$vb_dir/BUNDLE.sha256"
+    for vb_group in podnet tailscale;do
+        case $vb_group in podnet) vb_repo=PodUtils/podnet;vb_tag=$PODNET_TAG;; tailscale) vb_repo=PodUtils/static-pkgs;vb_tag=$TAILSCALE_TAG;; esac
+        json_parse "$vb_dir/$vb_group/release.json" "$WORK/bundle-release.tsv"
+        [ "$(jget "$WORK/bundle-release.tsv" /tag_name)" = "$vb_tag" ] && [ "$(jget "$WORK/bundle-release.tsv" /draft)" = false ] || die 'bundled release mismatch'
+        vb_published=$(jget "$WORK/bundle-release.tsv" /published_at) || die 'bundled release has no publication field'
+        [ -n "$vb_published" ] && [ "$vb_published" != null ] || die 'unpublished bundled release'
+        if [ "$REQUIRE_SIGNATURE" -eq 1 ];then check_signature "$vb_dir/$vb_group" "$vb_repo" "$vb_tag" offline;fi
+    done
+    awk -F '\t' '$1=="binary"{if(NF!=4)exit 1;print $2 " " $3 " " $4}' "$vb_dir/manifest.tsv" | sort > "$WORK/binary-records"
+    [ "$(wc -l < "$WORK/binary-records" | tr -d ' ')" = 3 ] || die 'bundle needs exactly three binaries'
+    while read -r vb_bin vb_file vb_sha;do
+        case $vb_bin:$vb_file in
+            "podnet:podnet/podnet-$RUST_ARCH"|"tailscale:tailscale/tailscale-$ARCH-Linux-full"|"tailscaled:tailscale/tailscaled-$ARCH-Linux-full") :;;
+            *) die 'unexpected bundle binary mapping';;
+        esac
+        verify "$vb_dir/$vb_file" "$vb_sha"
+        vb_source_sha=$(checksum_entry "$vb_dir/${vb_file%%/*}/SHA256SUMS" "${vb_file#*/}") || die 'bundle source checksum missing'
+        [ "$vb_source_sha" = "$vb_sha" ] || die 'bundle manifest/source checksum disagreement'
+    done < "$WORK/binary-records"
+    [ "$(awk '{print $1}' "$WORK/binary-records" | sort -u | wc -l | tr -d ' ')" = 3 ] || die 'duplicate bundle binary'
+}
+
+acquire_lock(){
+    OWN_ID=$(identity $$) || die 'Linux /proc process identity is required'
+    printf '%s\n' "$OWN_ID" > "$PREFIX/run/claim.$$" || die 'cannot create lock claim'
+    for al_try in 1 2 3;do
+        [ ! -d "$PREFIX/run/reclaim.lock" ] || die 'lock recovery in progress; retry'
+        if ln "$PREFIX/run/claim.$$" "$PREFIX/run/operation.lock" 2>/dev/null;then
+            if [ -d "$PREFIX/run/reclaim.lock" ];then
+                [ "$(cat "$PREFIX/run/operation.lock" 2>/dev/null || :)" != "$OWN_ID" ] || rm -f "$PREFIX/run/operation.lock"
+                die 'lock recovery raced this operation; retry'
+            fi
+            LOCKED=1
+            rm -f "$PREFIX/run/claim.$$"
+            return
+        fi
+        [ -f "$PREFIX/run/operation.lock" ] && [ ! -L "$PREFIX/run/operation.lock" ] || die 'unsafe operation lock'
+        al_owner=$(cat "$PREFIX/run/operation.lock")
+        alive "$al_owner" && die 'another operation is running'
+        mkdir "$PREFIX/run/reclaim.lock" 2>/dev/null || die 'another operation is recovering a stale lock'
+        al_owner=$(cat "$PREFIX/run/operation.lock" 2>/dev/null || :)
+        if ! alive "$al_owner";then rm -f "$PREFIX/run/operation.lock";fi
+        rmdir "$PREFIX/run/reclaim.lock" || die 'cannot finish lock recovery'
+    done
+    die 'could not acquire operation lock'
+}
+daemon_running(){
+    [ -f "$PREFIX/run/supervisor" ] || return 1
+    dr_owner=$(cat "$PREFIX/run/supervisor")
+    alive "$dr_owner"
+}
+sc(){
+    if [ "$SERVICE_MODE" = systemd-user ];then systemctl --user "$@";else systemctl "$@";fi
+}
+choose_service(){
+    case $PERSISTENCE in auto|required|none) :;; *) die 'invalid persistence mode';; esac
+    SERVICE_MODE=process
+    [ "$PERSISTENCE" != none ] || return 0
+    if command -v systemctl >/dev/null 2>&1;then
+        if [ "$UID_NUM" = 0 ];then
+            if systemctl show-environment >/dev/null 2>&1;then SERVICE_MODE=systemd-system;fi
+        else
+            if systemctl --user show-environment >/dev/null 2>&1;then SERVICE_MODE=systemd-user;fi
+        fi
+    fi
+    [ "$PERSISTENCE" != required ] || [ "$SERVICE_MODE" != process ] || die 'no usable systemd manager; persistence required'
+}
+load_install(){
+    [ -f "$PREFIX/installation" ] && [ -f "$PREFIX/active" ] || die 'not an initialized v2 installation'
+    ACTIVE=$(cat "$PREFIX/active")
+    valid_sha "$ACTIVE" || die 'invalid active-release pointer'
+    SERVICE_MODE=$(sed -n '1p' "$PREFIX/installation")
+    SERVICE_NAME=$(sed -n '2p' "$PREFIX/installation")
+    case $SERVICE_MODE in process|systemd-user|systemd-system) :;; *) die 'invalid service record';; esac
+    case $SERVICE_NAME in cloud-agent-*.service) :;; *) die 'invalid unit name';; esac
+    case $SERVICE_NAME in *[!a-z0-9.-]*) die 'unsafe unit name';; esac
+}
+unit_location(){
+    case $SERVICE_MODE in
+        systemd-user) UNIT_PATH=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$SERVICE_NAME;;
+        systemd-system) UNIT_PATH=/etc/systemd/system/$SERVICE_NAME;;
+        *) UNIT_PATH=;;
+    esac
+}
+sdquote(){ printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g;s/"/\\"/g;s/%/%%/g;s/\$/$$/g')"; }
+write_unit(){
+    [ "$SERVICE_MODE" != process ] || return 0
+    unit_location
+    [ ! -L "$UNIT_PATH" ] || die 'unit symlink refused'
+    if [ -f "$UNIT_PATH" ];then
+        sed -n '1p' "$UNIT_PATH" | awk -v m="$MARKER" '$0==m{ok=1}END{exit !ok}' || die 'unmanaged unit refused'
+    fi
+    mkdir -p "$(dirname "$UNIT_PATH")" || die 'cannot create unit directory'
+    {
+        printf '%s\n' "$MARKER" '[Unit]' 'Description=Cloud agent private tailnet bridge' 'After=network-online.target' 'Wants=network-online.target' '' '[Service]' 'Type=simple'
+        printf 'ExecStart=/bin/sh ';sdquote "$PREFIX/bridge.sh";printf ' --prefix ';sdquote "$PREFIX";printf ' _daemon\n'
+        printf '%s\n' 'Restart=on-failure' 'RestartSec=3' 'TimeoutStopSec=20' 'KillMode=control-group' 'UMask=0077' '' '[Install]'
+        if [ "$SERVICE_MODE" = systemd-user ];then printf '%s\n' 'WantedBy=default.target';else printf '%s\n' 'WantedBy=multi-user.target';fi
+    } > "$WORK/unit"
+    cp "$WORK/unit" "$UNIT_PATH" || die 'cannot write unit'
+    chmod 644 "$UNIT_PATH" || die 'cannot set unit mode'
+    sc daemon-reload >/dev/null || die 'systemd daemon-reload failed'
+    sc enable "$SERVICE_NAME" >/dev/null || die 'could not enable unit'
+}
+remove_unit(){
+    [ "$SERVICE_MODE" != process ] || return 0
+    unit_location
+    [ ! -L "$UNIT_PATH" ] || die 'unit symlink refused'
+    if [ -f "$UNIT_PATH" ];then
+        [ "$(sed -n '1p' "$UNIT_PATH")" = "$MARKER" ] || die 'unmanaged unit refused'
+        sc disable --now "$SERVICE_NAME" >/dev/null || die 'could not disable unit'
+        rm -f "$UNIT_PATH" || die 'could not remove unit'
+        sc daemon-reload >/dev/null || die 'systemd daemon-reload failed'
+    fi
+}
+stop_runtime(){
+    case $SERVICE_MODE in systemd-*) sc stop "$SERVICE_NAME" >/dev/null || die 'could not stop managed unit';; esac
+    if daemon_running;then
+        sr_id=$dr_owner
+        set -- $sr_id
+        kill -TERM "$1" 2>/dev/null || :
+        sr_count=0
+        while alive "$sr_id";do
+            sr_count=$((sr_count+1));[ "$sr_count" -lt 20 ] || die 'supervisor did not stop; no duplicate started'
+            sleep 1
+        done
+    fi
+    stop_orphan
+    stop_control_relay
+}
+stop_control_relay(){
+    [ -f "$PREFIX/run/control-relay.ready" ] || return 0
+    cr_active=$(cat "$PREFIX/active")
+    if valid_sha "$cr_active";then
+        PODNET_STATE_DIR="$PREFIX/transport-state" PODNET_RUN_DIR="$PREFIX/transport-run" \
+            "$PREFIX/releases/$cr_active/bin/podnet" stop bridge-control >/dev/null 2>&1 || log 'control relay was already stopped or needs registry inspection'
+    fi
+    rm -f "$PREFIX/run/control-relay.ready"
+}
+start_control_relay(){
+    [ -n "$CONTROL_RELAY" ] || return 0
+    stop_control_relay
+    owned_dir "$PREFIX/transport-state"
+    owned_dir "$PREFIX/transport-run"
+    cat > "$PREFIX/transport.yaml" <<YAML
+networks:
+  control: "relay:$CONTROL_RELAY"
+doors:
+  - listen: tcp://127.0.0.1:0
+    via: control
+YAML
+    cr_active=$(cat "$PREFIX/active")
+    : > "$PREFIX/run/control-relay.ready"
+    if ! PODNET_STATE_DIR="$PREFIX/transport-state" PODNET_RUN_DIR="$PREFIX/transport-run" \
+        "$PREFIX/releases/$cr_active/bin/podnet" route --config "$PREFIX/transport.yaml" --detach --name bridge-control \
+        > "$WORK/control-relay.json";then
+        stop_control_relay;log 'could not start the selected control relay';return 1
+    fi
+    if ! json_parse "$WORK/control-relay.json" "$WORK/control-relay.tsv";then
+        stop_control_relay;log 'control relay returned invalid readiness';return 1
+    fi
+    cr_listen=$(jget "$WORK/control-relay.tsv" /listen) || cr_listen=
+    if ! printf '%s\n' "$cr_listen" | awk '/^tcp:\/\/127\.0\.0\.1:[0-9]+$/{ok=1}END{exit !ok}';then
+        stop_control_relay;log 'control relay returned an unsafe listener';return 1
+    fi
+    cp "$WORK/control-relay.json" "$PREFIX/run/control-relay.ready" || die 'cannot save relay readiness'
+    # The podnet process above retains the captured upstream proxy and CA trust.
+    # Only tailscaled receives this local byte-transport proxy; set both cases.
+    HTTPS_PROXY=http://${cr_listen#tcp://};HTTP_PROXY=$HTTPS_PROXY;ALL_PROXY=$HTTPS_PROXY
+    https_proxy=$HTTPS_PROXY;http_proxy=$HTTPS_PROXY;all_proxy=$HTTPS_PROXY
+    export HTTPS_PROXY HTTP_PROXY ALL_PROXY https_proxy http_proxy all_proxy
+}
+stop_orphan(){
+    if [ -f "$PREFIX/run/child" ];then
+        so_id=$(cat "$PREFIX/run/child")
+        if alive "$so_id";then
+            set -- $so_id;kill -TERM "$1" 2>/dev/null || :
+            so_count=0
+            while alive "$so_id";do
+                so_count=$((so_count+1));[ "$so_count" -lt 20 ] || die 'orphaned daemon did not stop'
+                sleep 1
+            done
+        fi
+        rm -f "$PREFIX/run/child"
+    fi
+}
+ts(){
+    ts_active=$(cat "$PREFIX/active")
+    valid_sha "$ts_active" || die 'invalid active pointer'
+    "$PREFIX/releases/$ts_active/bin/tailscale" "--socket=$PREFIX/run/ts.sock" "$@"
+}
+backend(){
+    be_active=$(cat "$PREFIX/active")
+    valid_sha "$be_active" || die 'invalid active pointer'
+    if bounded 5 "$PREFIX/releases/$be_active/bin/tailscale" "--socket=$PREFIX/run/ts.sock" status --json > "$WORK/status.json" 2>/dev/null;then :;fi
+    if awk -f "$WORK/json.awk" "$WORK/status.json" > "$WORK/status.tsv" 2>/dev/null;then
+        jget "$WORK/status.tsv" /BackendState || printf '%s\n' Unreachable
+    else printf '%s\n' Unreachable;fi
+}
+bounded(){
+    bd_limit=$1;shift
+    "$@" & bd_child=$!
+    (
+        bd_timer=
+        trap '[ -z "$bd_timer" ] || kill "$bd_timer" 2>/dev/null;[ -z "$bd_timer" ] || wait "$bd_timer" 2>/dev/null;exit 0' TERM INT
+        sleep "$bd_limit" & bd_timer=$!;wait "$bd_timer"
+        kill -TERM "$bd_child" 2>/dev/null || :
+    ) & bd_guard=$!
+    if wait "$bd_child";then bd_rc=0;else bd_rc=$?;fi
+    kill -TERM "$bd_guard" 2>/dev/null || :
+    wait "$bd_guard" 2>/dev/null || :
+    return "$bd_rc"
+}
+start_runtime(){
+    case $SERVICE_MODE in
+        systemd-*) sc start "$SERVICE_NAME" >/dev/null || die 'could not start managed unit';;
+        process)
+            if ! daemon_running;then
+                stop_orphan
+                rm -f "$PREFIX/run/supervisor" "$PREFIX/run/child"
+                if [ -f "$PREFIX/logs/daemon.log" ] && [ "$(wc -c < "$PREFIX/logs/daemon.log")" -gt 4194304 ];then
+                    mv -f "$PREFIX/logs/daemon.log" "$PREFIX/logs/daemon.log.1" || die 'log rotation failed'
+                fi
+                nohup sh "$PREFIX/bridge.sh" --prefix "$PREFIX" _daemon </dev/null >> "$PREFIX/logs/daemon.log" 2>&1 &
+            fi;;
+    esac
+    st_deadline=$(($(uptime_seconds)+30))
+    while [ "$(uptime_seconds)" -lt "$st_deadline" ];do
+        [ "$(backend)" = Unreachable ] || return 0
+        sleep 1
+    done
+    die 'daemon readiness failed; inspect logs/daemon.log or the unit journal'
+}
+supervise(){
+    if [ -f "$PREFIX/run/supervisor" ];then
+        daemon_running && die 'a live supervisor already owns this node'
+        mkdir "$PREFIX/run/daemon-recovery" 2>/dev/null || die 'supervisor recovery in progress'
+        if daemon_running;then rmdir "$PREFIX/run/daemon-recovery";die 'supervisor became live during recovery';fi
+        stop_orphan
+        rm -f "$PREFIX/run/supervisor"
+        rmdir "$PREFIX/run/daemon-recovery" || die 'cannot finish supervisor recovery'
+    fi
+    sp_claim=$PREFIX/run/.supervisor-claim.$$
+    identity $$ > "$sp_claim" || die 'cannot record supervisor identity'
+    ln "$sp_claim" "$PREFIX/run/supervisor" 2>/dev/null || die 'supervisor lock is already held'
+    rm -f "$sp_claim"
+    trap 'trap "" TERM INT; [ -z "$CHILD" ] || kill -TERM "$CHILD" 2>/dev/null; [ -z "$CHILD" ] || wait "$CHILD" 2>/dev/null; stop_control_relay; rm -f "$PREFIX/run/supervisor" "$PREFIX/run/child"; exit 0' TERM INT
+    trap '' HUP
+    sp_delay=1
+    while :;do
+        . "$PREFIX/config.sh"
+        unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+        [ ! -f "$PREFIX/environment.sh" ] || . "$PREFIX/environment.sh"
+        TS_FORCE_NOISE_443=true
+        export TS_FORCE_NOISE_443
+        if [ -d "$PREFIX/ssh-user-bin" ];then PATH=$PREFIX/ssh-user-bin:$PATH;export PATH;fi
+        if ! start_control_relay;then
+            sleep 3 & CHILD=$!;wait "$CHILD";CHILD=
+            continue
+        fi
+        sp_active=$(cat "$PREFIX/active");valid_sha "$sp_active" || die 'invalid release pointer'
+        sp_start=$(uptime_seconds)
+        sp_state=$PREFIX/state/tailscaled.state
+        [ "$EPHEMERAL" != true ] || sp_state=mem:
+        "$PREFIX/releases/$sp_active/bin/tailscaled" --tun=userspace-networking \
+            "--socket=$PREFIX/run/ts.sock" "--state=$sp_state" \
+            "--statedir=$PREFIX/state" --no-logs-no-support &
+        CHILD=$!;identity "$CHILD" > "$PREFIX/run/child" || :
+        wait "$CHILD";sp_rc=$?;CHILD=;rm -f "$PREFIX/run/child"
+        log "tailscaled exited ($sp_rc); retry in ${sp_delay}s"
+        sleep "$sp_delay" & CHILD=$!;wait "$CHILD";CHILD=
+        if [ "$(($(uptime_seconds)-sp_start))" -gt 60 ];then sp_delay=1
+        elif [ "$sp_delay" -lt 16 ];then sp_delay=$((sp_delay*2));else sp_delay=30;fi
+    done
+}
+
+save_environment(){
+    if [ -f "$PREFIX/environment.sh" ] && [ "$REFRESH_ENV" -eq 0 ];then
+        cp "$PREFIX/environment.sh" "$WORK/new-environment" || die 'cannot preserve environment'
+    else
+        : > "$WORK/new-environment"
+        for se_name in HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy SSL_CERT_FILE SSL_CERT_DIR;do
+            # Only fixed variable names above enter eval; values are never eval'd.
+            eval 'se_value=${'"$se_name"'-}'
+            eval 'se_present=${'"$se_name"'+yes}'
+            if [ "$se_present" = yes ];then
+                printf 'export %s=' "$se_name" >> "$WORK/new-environment"
+                quote "$se_value" >> "$WORK/new-environment";printf '\n' >> "$WORK/new-environment"
+            fi
+        done
+    fi
+}
+load_config(){
+    HOSTNAME_SAVED=;TAGS=tag:cloud-agents;SSH_ENABLED=true;ACCEPT_DNS=false;EXIT_NODE=false
+    WS_REGIONS=;PREFERRED_REGION=;WS_FALLBACK=off
+    CONTROL_RELAY=
+    EPHEMERAL=false
+    [ ! -f "$PREFIX/config.sh" ] || . "$PREFIX/config.sh"
+}
+write_config(){
+    load_config
+    if [ -z "$HOSTNAME_SAVED" ];then
+        wc_label=$(uname -n | tr 'A-Z' 'a-z' | tr -c 'a-z0-9-' '-' | cut -c1-32)
+        wc_random=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
+        HOSTNAME_SAVED=agent-${wc_label:-session}-$wc_random
+    fi
+    [ -z "$OPT_HOSTNAME" ] || HOSTNAME_SAVED=$OPT_HOSTNAME
+    [ -z "$OPT_TAGS" ] || TAGS=$OPT_TAGS
+    [ -z "$OPT_SSH" ] || SSH_ENABLED=$OPT_SSH
+    [ -z "$OPT_DNS" ] || ACCEPT_DNS=$OPT_DNS
+    [ -z "$OPT_EXIT" ] || EXIT_NODE=$OPT_EXIT
+    [ -z "$OPT_WS" ] || WS_REGIONS=$OPT_WS
+    [ -z "$OPT_REGION" ] || PREFERRED_REGION=$OPT_REGION
+    [ -z "$OPT_FALLBACK" ] || WS_FALLBACK=$OPT_FALLBACK
+    [ -z "$OPT_EPHEMERAL" ] || EPHEMERAL=$OPT_EPHEMERAL
+    case $OPT_CONTROL_RELAY in off) CONTROL_RELAY=;; '') :;; *) CONTROL_RELAY=$OPT_CONTROL_RELAY;; esac
+    if [ -n "$CONTROL_RELAY" ];then
+        printf '%s\n' "$CONTROL_RELAY" | awk '/^https:\/\/[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]+)?(\/[A-Za-z0-9._\/-]*)?$/{ok=1}END{exit !ok}' || die 'control relay must be an HTTPS base URL with no credential, query or fragment'
+    fi
+    printf '%s\n' "$HOSTNAME_SAVED" | awk 'length($0)<=63&&/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/{ok=1}END{exit !ok}' || die 'hostname must be a lowercase DNS label'
+    printf '%s\n' "$TAGS" | awk '/^tag:[A-Za-z0-9][A-Za-z0-9-]*(,tag:[A-Za-z0-9][A-Za-z0-9-]*)*$/{ok=1}END{exit !ok}' || die 'invalid tags'
+    if [ -n "$WS_REGIONS" ];then
+        printf '%s\n' "$WS_REGIONS" | awk 'BEGIN{FS=","}/^[0-9]+(,[0-9]+)*$/{ok=1;for(i=1;i<=NF;i++)if($i<900)ok=0}END{exit !ok}' || die 'WebSocket DERP regions must be private IDs >=900'
+    fi
+    if [ -n "$PREFERRED_REGION" ];then
+        printf '%s\n' "$WS_REGIONS" | awk -F, -v v="$PREFERRED_REGION" '{for(i=1;i<=NF;i++)if($i==v&&v~/^[0-9]+$/)ok=1}END{exit !ok}' || die 'preferred region must be in the WebSocket list'
+    fi
+    case $WS_FALLBACK in off) :;; on|auto) [ -n "$PREFERRED_REGION" ] || die 'DERP fallback needs a private preferred region';; *) die 'invalid fallback';; esac
+    {
+        for wc_key in HOSTNAME_SAVED TAGS SSH_ENABLED ACCEPT_DNS EXIT_NODE WS_REGIONS PREFERRED_REGION WS_FALLBACK CONTROL_RELAY EPHEMERAL;do
+            eval 'wc_value=${'"$wc_key"'}'
+            printf '%s=' "$wc_key";quote "$wc_value";printf '\n'
+        done
+        printf 'export TS_DERP_WS_REGIONS=';quote "$WS_REGIONS";printf '\n'
+        printf 'export TS_PREFER_DERP_REGION=';quote "$PREFERRED_REGION";printf '\n'
+        printf 'export TS_DERP_WS_FALLBACK=';quote "$WS_FALLBACK";printf '\n'
+    } > "$WORK/new-config"
+    save_environment
+}
+ssh_helpers(){
+    if [ -r /etc/passwd ] && awk -F: -v uid="$UID_NUM" '$3==uid{ok=1}END{exit !ok}' /etc/passwd;then return;fi
+    mkdir -p "$PREFIX/ssh-user-bin" || die 'cannot create SSH user helpers'
+    sh_user=${USER:-agent$UID_NUM}
+    case $sh_user in ''|*[!a-z0-9_-]*) sh_user=agent$UID_NUM;; esac
+    sh_home=${HOME:-$PREFIX/home};sh_shell=${SHELL:-/bin/sh}
+    case $sh_home:$sh_shell in *'
+'*) die 'invalid account home/shell';; esac
+    sh_entry=$sh_user:x:$UID_NUM:$GID_NUM:$sh_user:$sh_home:$sh_shell
+    {
+        printf '%s\n' '#!/bin/sh'
+        printf 'entry=';quote "$sh_entry";printf '\nname=';quote "$sh_user";printf '\nuid=';quote "$UID_NUM";printf '\ngid=';quote "$GID_NUM";printf '\n'
+        cat <<'SHGETENT'
+table=${1:-};[ "$#" -eq 0 ] || shift
+[ "${1:-}" != -- ] || shift
+case ${1:-$name} in "$name"|"$uid"|"$gid") :;; *) exit 2;; esac
+case $table in passwd) printf '%s\n' "$entry";; group) printf '%s:x:%s:\n' "$name" "$gid";; *) exit 2;; esac
+SHGETENT
+    } > "$PREFIX/ssh-user-bin/getent"
+    {
+        printf '%s\n' '#!/bin/sh' '[ "${1:-}" = -Gz ] || exit 2'
+        printf 'printf '\''%%s\\000'\'' ';quote "$GID_NUM";printf '\n'
+    } > "$PREFIX/ssh-user-bin/id"
+    chmod 700 "$PREFIX/ssh-user-bin/getent" "$PREFIX/ssh-user-bin/id" || die 'cannot set helper permissions'
+    log "private SSH account: $sh_user (uid $UID_NUM only)"
+}
+write_wrappers(){
+    mkdir -p "$PREFIX/bin" || die 'cannot create wrapper directory'
+    cp "$SELF" "$PREFIX/.bridge.$$" && mv -f "$PREFIX/.bridge.$$" "$PREFIX/bridge.sh" || die 'cannot install controller'
+    for ww_name in cloud-agent tailbridge tailscale podnet tailnet-exec;do
+        {
+            printf '%s\n' '#!/bin/sh' "$MARKER"
+            cat <<'WRAPPER'
+set -u
+base=$(CDPATH= cd -P "$(dirname "$0")/.." && pwd) || exit 1
+WRAPPER
+            case $ww_name in
+                cloud-agent) printf '%s\n' 'exec sh "$base/bridge.sh" --prefix "$base" "$@"';;
+                tailbridge) printf '%s\n' 'case ${1:-} in host) exec sh "$base/bridge.sh" "$@";; cloud|agent) shift;; esac' 'exec sh "$base/bridge.sh" --prefix "$base" "$@"';;
+                *)
+                    printf '%s\n' 'IFS= read -r active < "$base/active" || exit 1' 'case $active in *[!0-9a-f]*|"") exit 1;; esac' '[ "${#active}" -eq 64 ] || exit 1'
+                    case $ww_name in
+                        tailscale) printf '%s\n' 'exec "$base/releases/$active/bin/tailscale" "--socket=$base/run/ts.sock" "$@"';;
+                        podnet) printf '%s\n' 'exec "$base/releases/$active/bin/podnet" "$@"';;
+                        tailnet-exec) printf '%s\n' 'exec "$base/releases/$active/bin/podnet" pod -x "tailscale:$base/run/ts.sock" -- "$@"';;
+                    esac;;
+            esac
+        } > "$PREFIX/bin/$ww_name" || die 'cannot write wrapper'
+        chmod 700 "$PREFIX/bin/$ww_name" || die 'cannot set wrapper mode'
+    done
+    chmod 700 "$PREFIX/bridge.sh" || die 'cannot set controller mode'
+    ssh_helpers
+}
+emit_env(){
+    printf 'export PATH=';quote "$PREFIX/bin";printf ':"$PATH"\nexport TS_SOCKET=';quote "$PREFIX/run/ts.sock";printf '\n'
+}
+configure_up(){
+    load_config
+    cu_state=$(backend)
+    set -- "--hostname=$HOSTNAME_SAVED" "--advertise-tags=$TAGS" "--ssh=$SSH_ENABLED" \
+        "--accept-dns=$ACCEPT_DNS" --accept-routes=false --shields-up=false "--advertise-exit-node=$EXIT_NODE"
+    if [ "$cu_state" = Running ];then
+        ts set "$@" || die 'tailscale set failed'
+    else
+        log 'Open the browser login URL below and approve the node/tag.'
+        if ts up "$@" "--timeout=${AUTH_TIMEOUT}s";then cu_rc=0;else cu_rc=$?;fi
+        cu_state=$(backend)
+        if [ "$cu_state" != Running ];then
+            jget "$WORK/status.tsv" /AuthURL 2>/dev/null || :
+            log "tailnet is not connected: $cu_state"
+            case $cu_state in NeedsLogin|NeedsMachineAuth|Starting) return 2;; *) return 1;; esac
+        fi
+        [ "$cu_rc" = 0 ] || die 'tailscale up failed; inspect its output'
+    fi
+    log "connected as $HOSTNAME_SAVED"
+}
+stage_release(){
+    awk -F '\t' '$1=="arch"||$1=="podnet"||$1=="tailscale"||$1=="binary"{print}' "$PAYLOAD/manifest.tsv" | sort > "$WORK/release-identity"
+    NEW_ACTIVE=$(sha256 "$WORK/release-identity")
+    valid_sha "$NEW_ACTIVE" || die 'cannot calculate release identity'
+    NEW_RELEASE=$PREFIX/releases/$NEW_ACTIVE
+    if [ ! -d "$NEW_RELEASE" ];then
+        sr_stage=$PREFIX/releases/.stage.$$
+        mkdir "$sr_stage" || die 'cannot stage installation'
+        cp -R "$PAYLOAD/." "$sr_stage/" || die 'cannot copy payload'
+        mkdir "$sr_stage/bin" || die 'cannot stage binary directory'
+        while read -r sr_bin sr_source sr_sha;do
+            verify "$sr_stage/$sr_source" "$sr_sha"
+            chmod 700 "$sr_stage/$sr_source" || die 'cannot make binary executable'
+            ln "$sr_stage/$sr_source" "$sr_stage/bin/$sr_bin" || die 'cannot link staged binary'
+            case $sr_bin in
+                tailscale) "$sr_stage/bin/$sr_bin" version > "$WORK/version-$sr_bin" 2>&1 || die 'version check failed: tailscale (wrong CPU/noexec?)';;
+                *) "$sr_stage/bin/$sr_bin" --version > "$WORK/version-$sr_bin" 2>&1 || die "version check failed: $sr_bin (wrong CPU/noexec?)";;
+            esac
+            [ -s "$WORK/version-$sr_bin" ] || die 'empty binary version output'
+        done < "$WORK/binary-records"
+        mv "$sr_stage" "$NEW_RELEASE" || die 'cannot commit staged release'
+    else
+        while read -r sr_bin sr_source sr_sha;do verify "$NEW_RELEASE/bin/$sr_bin" "$sr_sha";done < "$WORK/binary-records"
+    fi
+}
+rollback(){
+    log 'activation failed; restoring previous managed installation'
+    # Cleanup uses the new service record before restoring the old one.
+    if [ -f "$PREFIX/installation" ];then stop_runtime;fi
+    if [ "$HAD_INSTALL" -eq 1 ];then
+        rb_old_mode=$(sed -n '1p' "$WORK/old-installation")
+        [ "$SERVICE_MODE" = "$rb_old_mode" ] || remove_unit
+        cp "$WORK/old-config" "$PREFIX/config.sh"
+        cp "$WORK/old-environment" "$PREFIX/environment.sh"
+        cp "$WORK/old-active" "$PREFIX/active"
+        cp "$WORK/old-installation" "$PREFIX/installation"
+        cp "$WORK/old-bridge" "$PREFIX/bridge.sh"
+        load_install
+        write_unit
+        if [ "$WAS_RUNNING" -eq 1 ];then start_runtime;fi
+    else
+        remove_unit
+        rm -f "$PREFIX/active" "$PREFIX/installation" "$PREFIX/config.sh" "$PREFIX/environment.sh"
+    fi
+}
+cleanup(){
+    cl_rc=$?
+    trap - 0
+    if [ "$TRANSACTION" -eq 1 ];then
+        TRANSACTION=0
+        (rollback) || log 'rollback was incomplete; inspect the preserved installation/logs'
+    fi
+    if [ "$LOCKED" -eq 1 ];then
+        if [ "$(cat "$PREFIX/run/operation.lock" 2>/dev/null || :)" = "$OWN_ID" ];then rm -f "$PREFIX/run/operation.lock";fi
+    fi
+    [ -z "$PREFIX" ] || rm -f "$PREFIX/run/claim.$$"
+    [ -z "$WORK" ] || rm -rf "$WORK"
+    exit "$cl_rc"
+}
+install_node(){
+    choose_service
+    NEW_SERVICE_MODE=$SERVICE_MODE
+    if [ -f "$PREFIX/installation" ];then
+        HAD_INSTALL=1;load_install
+        OLD_SERVICE_MODE=$SERVICE_MODE
+        daemon_running && WAS_RUNNING=1
+        cp "$PREFIX/config.sh" "$WORK/old-config" && cp "$PREFIX/environment.sh" "$WORK/old-environment" \
+            && cp "$PREFIX/active" "$WORK/old-active" && cp "$PREFIX/installation" "$WORK/old-installation" \
+            && cp "$PREFIX/bridge.sh" "$WORK/old-bridge" || die 'cannot snapshot the previous installation'
+    else
+        SERVICE_NAME=cloud-agent-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n').service
+    fi
+    write_config
+    stage_release
+    in_changed=1
+    if [ "$HAD_INSTALL" -eq 1 ] && [ "$ACTIVE" = "$NEW_ACTIVE" ] && [ "$OLD_SERVICE_MODE" = "$NEW_SERVICE_MODE" ] \
+        && cmp -s "$PREFIX/config.sh" "$WORK/new-config" && cmp -s "$PREFIX/environment.sh" "$WORK/new-environment" \
+        && cmp -s "$SELF" "$PREFIX/bridge.sh";then in_changed=0;fi
+    if [ "$in_changed" -eq 1 ];then
+        if [ "$HAD_INSTALL" -eq 1 ];then
+            stop_runtime
+            [ "$OLD_SERVICE_MODE" = "$NEW_SERVICE_MODE" ] || remove_unit
+        fi
+        TRANSACTION=1
+        SERVICE_MODE=$NEW_SERVICE_MODE
+        printf '%s\n%s\n' "$SERVICE_MODE" "$SERVICE_NAME" > "$WORK/new-installation"
+        mv "$WORK/new-installation" "$PREFIX/installation" || die 'cannot save service record'
+        mv "$WORK/new-config" "$PREFIX/config.sh" && mv "$WORK/new-environment" "$PREFIX/environment.sh" || die 'cannot save settings'
+        printf '%s\n' "$NEW_ACTIVE" > "$PREFIX/.active.$$"
+        mv -f "$PREFIX/.active.$$" "$PREFIX/active" || die 'cannot activate release'
+        write_wrappers
+        write_unit
+    fi
+    start_runtime
+    TRANSACTION=0
+    log "installed $PODNET_TAG, $TAILSCALE_TAG; persistence=$SERVICE_MODE"
+    case $SERVICE_MODE in
+        process) log 'detached supervisor only; use the platform startup hook after session destruction/reboot';;
+        systemd-user) log 'user service; survival after logout requires user lingering';;
+    esac
+    printf 'CLI: ';quote "$PREFIX/bin/cloud-agent";printf '\n'
+    [ "$NO_LOGIN" -eq 1 ] || configure_up
+}
+
+main(){
+    [ "$(uname -s)" = Linux ] || die 'Linux is required (podnet is Linux-only)'
+    UID_NUM=$(id -u);GID_NUM=$(id -g)
+    case $0 in /*) SELF=$0;; *) SELF=$PWD/$0;; esac
+    [ -f "$SELF" ] || die 'run the downloaded script as a file'
+    if [ "$COMMAND" = install ] && [ -z "$BUNDLE$PODNET_TAG$TAILSCALE_TAG" ] && [ "$FORCE_LATEST" -eq 0 ];then
+        main_source_dir=$(CDPATH= cd -P "$(dirname "$SELF")" && pwd) || die 'cannot locate bootstrap'
+        if [ -f "$main_source_dir/BUNDLE.sha256" ];then
+            BUNDLE=$main_source_dir
+            [ "$REFRESH_SUMS" -ne 0 ] || OFFLINE=1
+            log 'using the adjacent pinned payload bundle (use --latest to refresh versions)'
+        fi
+    fi
+    FETCH_COUNT=0
+    HASH_TOOL=awk
+    case $HASH_BACKEND in auto)
+        for hb_tool in sha256sum shasum openssl;do if command -v "$hb_tool" >/dev/null 2>&1;then HASH_TOOL=$hb_tool;break;fi;done;;
+        awk) :;; *) die 'invalid hash backend';; esac
+    TRANSPORT=
+    if command -v curl >/dev/null 2>&1;then TRANSPORT=curl
+    elif command -v wget >/dev/null 2>&1;then TRANSPORT=wget;fi
+    case $AUTH_TIMEOUT in ''|*[!0-9]*) die 'invalid auth timeout';; esac
+    [ "$AUTH_TIMEOUT" -ge 1 ] && [ "$AUTH_TIMEOUT" -le 3600 ] || die 'auth timeout must be 1..3600'
+    case $FORCE_LATEST:$OFFLINE:$REFRESH_SUMS in 1:1:*|*:1:1) die 'latest/checksum refresh requires online mode';; esac
+    [ "$FORCE_LATEST" -ne 1 ] || [ -z "$LOCK_SHA" ] || die '--latest conflicts with an external bundle lock pin'
+    [ "$REFRESH_SUMS" -ne 1 ] || [ -z "$LOCK_SHA" ] || die '--refresh-checksums conflicts with an external lock pin'
+    if [ "$FORCE_LATEST" -eq 1 ];then
+        PODNET_TAG=;TAILSCALE_TAG=;BUNDLE=;REFRESH_SUMS=0
+        log 'forcing latest published releases and fresh checksum manifests'
+    fi
+    if [ -n "$BUNDLE" ] && [ -n "$PODNET_TAG$TAILSCALE_TAG" ];then
+        die 'choose --bundle or explicit version tags; --latest can override both'
+    fi
+    ARCH=${ARCH_OPTION:-$(uname -m)}
+    case $ARCH in amd64) ARCH=x86_64;; arm64) ARCH=aarch64;; i386|i586) ARCH=i686;; riscv64gc) ARCH=riscv64;; powerpc64le) ARCH=ppc64le;; esac
+    case $ARCH in
+        x86_64|aarch64|i686|loongarch64) RUST_ARCH=$ARCH-unknown-linux-musl;;
+        armv7l) RUST_ARCH=armv7-unknown-linux-musleabihf;;armv6l) RUST_ARCH=arm-unknown-linux-musleabihf;;
+        ppc64le) RUST_ARCH=powerpc64le-unknown-linux-musl;;riscv64) RUST_ARCH=riscv64gc-unknown-linux-musl;;
+        *) die "unsupported architecture: $ARCH";;
+    esac
+    if [ -n "$ARCH_OPTION" ];then case $COMMAND in prepare|plan|hash) :;; *) [ "$ARCH" = "$(uname -m)" ] || die 'cannot install foreign binaries';; esac;fi
+    main_tmp=${TMPDIR:-/tmp}/cloud-agent-$$
+    main_try=0
+    while ! mkdir "$main_tmp-$main_try" 2>/dev/null;do main_try=$((main_try+1));[ "$main_try" -lt 100 ] || die 'cannot create private temporary directory';done
+    WORK=$main_tmp-$main_try
+    trap cleanup 0
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    emit_helpers
+    if [ "$COMMAND" = hash ];then sha256 "$OPERAND";return;fi
+    if [ "$COMMAND" = prepare ] || [ "$COMMAND" = plan ];then
+        [ "$OFFLINE" -eq 0 ] || die 'prepare/plan requires online mode'
+        [ -n "$TRANSPORT" ] || die 'curl or wget is required for downloads'
+        select_default_tags
+        if [ "$COMMAND" = plan ];then
+            resolve_podnet;resolve_tailscale
+            printf 'arch=%s\npodnet=%s\ntailscale=%s\nstate_changed=false\n' "$ARCH" "$PODNET_TAG" "$TAILSCALE_TAG"
+            if [ "$FORCE_LATEST" -eq 1 ];then printf 'selection=latest\n';else printf 'selection=pinned\n';fi
+        else
+            [ -n "$OUTPUT" ] || die 'prepare needs --output DIR'
+            [ ! -e "$OUTPUT" ] && [ ! -L "$OUTPUT" ] || die 'output already exists'
+            PAYLOAD=$WORK/payload;prepare_payload
+            cp -R "$PAYLOAD" "$OUTPUT" || die 'cannot copy prepared bundle'
+            log "pinned relocatable bundle ready: $OUTPUT"
+            printf 'BUNDLE.sha256 pin: %s\n' "$(sha256 "$OUTPUT/BUNDLE.sha256")"
+        fi
+        return
+    fi
+    if [ -z "$PREFIX" ];then
+        if [ "$UID_NUM" = 0 ];then PREFIX=/opt/cloud-agent-bridge
+        else PREFIX=${XDG_DATA_HOME:-$HOME/.local/share}/cloud-agent-bridge;fi
+    fi
+    PREFIX=$(absolute_dir "$PREFIX") || exit 1
+    [ "${#PREFIX}" -lt 88 ] || die 'prefix is too long for a Unix socket'
+    check_ancestors "$PREFIX"
+    if [ "$COMMAND" = install ];then
+        [ ! -f "$PREFIX/bridge.py" ] || die 'v1 Python installation found; stop it with its old controller and choose a new prefix or migrate its state explicitly'
+        mkdir -p "$PREFIX" || die 'cannot create prefix'
+    fi
+    owned_dir "$PREFIX"
+    chmod 700 "$PREFIX" || die 'cannot make prefix private'
+    for main_dir in run state logs releases;do owned_dir "$PREFIX/$main_dir";chmod 700 "$PREFIX/$main_dir" || die 'cannot set private mode';done
+    if [ "$COMMAND" = _daemon ];then load_install;supervise;return;fi
+    acquire_lock
+    case $COMMAND in
+        install)
+            if [ -n "$BUNDLE" ] && [ "$REFRESH_SUMS" -eq 1 ];then load_bundle_tags "$BUNDLE";BUNDLE=;fi
+            if [ "$REFRESH_SUMS" -eq 1 ] && [ -f "$PREFIX/active" ];then
+                main_pod_pin=$PODNET_TAG;main_ts_pin=$TAILSCALE_TAG
+                load_install;load_bundle_tags "$PREFIX/releases/$ACTIVE"
+                [ -z "$main_pod_pin" ] || PODNET_TAG=$main_pod_pin
+                [ -z "$main_ts_pin" ] || TAILSCALE_TAG=$main_ts_pin
+            fi
+            if [ -n "$BUNDLE" ];then PAYLOAD=$BUNDLE
+            else
+                [ "$OFFLINE" -eq 0 ] || die 'offline install requires --bundle DIR'
+                [ -n "$TRANSPORT" ] || die 'curl or wget is required'
+                select_default_tags
+                PAYLOAD=$WORK/payload;prepare_payload
+            fi
+            verify_bundle "$PAYLOAD"
+            install_node;;
+        start) load_install;start_runtime;;
+        stop) load_install;stop_runtime;;
+        up)
+            load_install;write_config
+            if ! cmp -s "$PREFIX/config.sh" "$WORK/new-config" || ! cmp -s "$PREFIX/environment.sh" "$WORK/new-environment";then
+                stop_runtime;mv "$WORK/new-config" "$PREFIX/config.sh";mv "$WORK/new-environment" "$PREFIX/environment.sh"
+            fi
+            start_runtime;configure_up;;
+        repair)
+            load_install;stop_runtime
+            if [ "$PERSIST_EXPLICIT" -eq 1 ];then
+                OLD_SERVICE_MODE=$SERVICE_MODE;choose_service;NEW_SERVICE_MODE=$SERVICE_MODE;SERVICE_MODE=$OLD_SERVICE_MODE
+                [ "$OLD_SERVICE_MODE" = "$NEW_SERVICE_MODE" ] || remove_unit
+                SERVICE_MODE=$NEW_SERVICE_MODE
+                printf '%s\n%s\n' "$SERVICE_MODE" "$SERVICE_NAME" > "$PREFIX/installation"
+            fi
+            write_wrappers;write_unit;start_runtime;;
+        status)
+            load_install;load_config
+            printf 'hostname=%s\npersistence=%s\nbackend=%s\n' "$HOSTNAME_SAVED" "$SERVICE_MODE" "$(backend)"
+            [ "$(backend)" = Running ] || return 2;;
+        env) load_install;emit_env;;
+        uninstall)
+            load_install;stop_runtime;remove_unit
+            printf 'process\n%s\n' "$SERVICE_NAME" > "$PREFIX/installation"
+            log "autostart removed; identity and files retained at $PREFIX";;
+    esac
+}
+main
