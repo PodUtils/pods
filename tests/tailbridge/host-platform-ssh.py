@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from contextlib import ExitStack
 
 if os.name != "posix":
     print("SKIP real SSH fixture: a POSIX host is required")
@@ -23,15 +24,27 @@ if os.geteuid() == 0 or not os.access(sshd, os.X_OK) or not shutil.which("ssh-ke
     sys.exit(0)
 
 tool = pathlib.Path(sys.argv[1]).resolve()
-user = pwd.getpwuid(os.getuid()).pw_name
+account = pwd.getpwuid(os.getuid())
+user = account.pw_name
 
 
 def run(args, env, data=b""):
     return subprocess.run(args, env=env, input=data, capture_output=True, timeout=15)
 
 
-with tempfile.TemporaryDirectory(prefix="tb-ssh.") as work:
+with ExitStack() as stack:
+    work = stack.enter_context(tempfile.TemporaryDirectory(prefix="tb-ssh."))
     d = pathlib.Path(work)
+    # StrictModes checks ancestors of an authorized-keys file outside the
+    # account home. A sticky, world-writable /tmp is not an authorized path.
+    try:
+        auth = stack.enter_context(tempfile.TemporaryDirectory(prefix=".tb-ssh-", dir=account.pw_dir))
+    except OSError:
+        # A sandbox may not allow writes to the actual home. The fixture
+        # can still work when the sandbox temporary tree has private ancestors.
+        auth = work
+    auth_file = pathlib.Path(auth) / "authorized"
+
     # A control socket under this directory cannot fit in sockaddr_un.
     profile = d / ("p" * 100)
     env = {"PATH": os.environ["PATH"], "HOME": work, "LC_ALL": "C",
@@ -39,13 +52,15 @@ with tempfile.TemporaryDirectory(prefix="tb-ssh.") as work:
     for name in ("host", "client", "other"):
         run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", d / name],
             env).check_returncode()
+    auth_file.write_bytes((d / "client.pub").read_bytes())
+    auth_file.chmod(0o600)
     receiver = d / "receive"
     receiver.write_text('#!/bin/sh\ncat > "$1" && printf "%s\\n" delivered && exit 19\n')
     # The server can only run this receiver. It cannot run a requested command.
     receiver.chmod(0o700)
     config = d / "sshd_config"
     config.write_text(
-        f"HostKey {d}/host\nAllowUsers {user}\nAuthorizedKeysFile {d}/client.pub\n"
+        f"HostKey {d}/host\nAllowUsers {user}\nAuthorizedKeysFile {auth_file}\n"
         f"ForceCommand {receiver} {d}/receipt\n"
         "UsePAM no\nPermitRootLogin no\nPasswordAuthentication no\n"
         "KbdInteractiveAuthentication no\nAuthenticationMethods publickey\n"

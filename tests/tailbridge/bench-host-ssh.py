@@ -17,7 +17,7 @@ import statistics
 import subprocess
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 
 REMOTE_SHELL = 'if command -v bash >/dev/null 2>&1; then exec bash -s; else exec sh -s; fi'
 MIB = 1024 * 1024
@@ -29,12 +29,12 @@ def checked(args, env=None):
 
 
 @contextmanager
-def server(directory, port, account):
+def server(directory, port, account, auth_file):
     config = directory / "sshd_config"
     config.write_text(f"""ListenAddress 127.0.0.1
 Port {port}
 HostKey {directory}/server
-AuthorizedKeysFile {directory}/authorized
+AuthorizedKeysFile {auth_file}
 PidFile {directory}/sshd.pid
 AllowUsers {account}
 PubkeyAuthentication yes
@@ -123,19 +123,27 @@ def main():
         parser.error("select 3–100 trials and 1–256 MiB")
     # Use only disposable key material and configuration. Do not read ambient agent settings.
     os.umask(0o077)
-    with tempfile.TemporaryDirectory(prefix="tb-bench-") as tmp:
+    with ExitStack() as stack:
+        tmp = stack.enter_context(tempfile.TemporaryDirectory(prefix="tb-bench-"))
         path = pathlib.Path(tmp).resolve()
+        user = pwd.getpwuid(os.getuid())
+        # Keep StrictModes enabled even when the system temporary tree is sticky.
+        try:
+            auth = stack.enter_context(tempfile.TemporaryDirectory(prefix=".tb-bench-", dir=user.pw_dir))
+        except OSError:
+            auth = tmp
+        auth_file = pathlib.Path(auth) / "authorized"
         env = {"PATH": os.defpath, "HOME": str(path), "LC_ALL": "C",
                "TAILBRIDGE_HOST_PREFIX": str(path/"profile"), "TMPDIR": str(path)}
         for key in ("server", "client"):
             checked(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(path/key)], env)
-        (path/"authorized").write_text("restrict " + (path/"client.pub").read_text())
+        auth_file.write_text("restrict " + (path/"client.pub").read_text())
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
-        account = pwd.getpwuid(os.getuid()).pw_name
+        account = user.pw_name
         tool = str(args.tool.resolve())
-        with server(path, port, account):
+        with server(path, port, account, auth_file):
             checked(["sh", tool, "host", "setup", "--target", "127.0.0.1",
                      "--user", account, "--transport", "platform", "--ssh-auth", "key",
                      "--key-file", str(path/"client"), "--host-key-file", str(path/"server.pub")], env)
