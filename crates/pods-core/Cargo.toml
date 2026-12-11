@@ -1,0 +1,15 @@
+[package]
+name = "pods-core"
+description = "The command and error contract of pods."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+pod-core.workspace = true
+
+[lints]
+workspace = true

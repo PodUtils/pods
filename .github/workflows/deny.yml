@@ -1,0 +1,30 @@
+name: deny
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "41 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deny:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install the pinned static checker
+        run: |
+          curl -qfsSL --proto '=https' --tlsv1.2 \
+            https://github.com/PodUtils/static-pkgs/releases/download/cargo-deny-0.22.2/cargo-deny-x86_64-Linux-full \
+            -o "$RUNNER_TEMP/cargo-deny"
+          echo 'da62dad53fba572b3757248afee158e1d9e235f87d4e4956bf6d197ee9d6abc2  '"$RUNNER_TEMP/cargo-deny" | sha256sum --check
+          install -m 755 "$RUNNER_TEMP/cargo-deny" "$HOME/.cargo/bin/cargo-deny"
+      - name: Check dependencies
+        run: cargo deny --locked --all-features check advisories licenses bans sources

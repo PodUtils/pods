@@ -1,0 +1,65 @@
+name: build
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_BUILD_JOBS: 4
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+
+jobs:
+  musl:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools busybox shellcheck
+          rustup toolchain install
+          rustup target add '${{ matrix.target }}'
+      - name: Workspace checks
+        run: |
+          sh scripts/check.sh
+          sh .githooks/commit-msg --range --all
+          shellcheck -x --shell=sh scripts/check.sh scripts/check-static.sh scripts/check-install.sh scripts/install/*.sh .githooks/pre-push
+      - name: Static release and tests
+        run: |
+          cargo test --locked --workspace --all-features --target '${{ matrix.target }}'
+          cargo build --locked --release --target '${{ matrix.target }}' -p pods-cli
+          sh scripts/check-static.sh 'target/${{ matrix.target }}/release/pods'
+          mkdir -p dist
+          cp 'target/${{ matrix.target }}/release/pods' 'dist/pods-${{ matrix.target }}'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pods-${{ matrix.target }}
+          path: dist/pods-${{ matrix.target }}
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: rustup toolchain install
+      - name: Workspace tests
+        run: cargo test --locked --workspace --all-features

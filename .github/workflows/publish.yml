@@ -1,0 +1,37 @@
+name: publish
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_BUILD_JOBS: 4
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+
+jobs:
+  dry-run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check the publish policy
+        run: |
+          python3 -I - <<'PY'
+          import tomllib
+          from pathlib import Path
+          root = tomllib.loads(Path("Cargo.toml").read_text())
+          assert root["workspace"]["metadata"]["pods"]["crates-io"] is False
+          assert root["workspace"]["package"]["publish"] is False
+          print("crates.io publish is disabled; check the workspace only")
+          PY
+      - name: Toolchain
+        run: rustup toolchain install
+      - name: Dry run
+        run: cargo check --locked --workspace --all-targets --all-features

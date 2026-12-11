@@ -1,0 +1,20 @@
+[package]
+name = "pods-cli"
+description = "The static umbrella installer for PodUtils tools."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pods"
+path = "src/main.rs"
+
+[dependencies]
+pods-core.workspace = true
+pod-manual.workspace = true
+
+[lints]
+workspace = true

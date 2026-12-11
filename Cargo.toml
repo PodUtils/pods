@@ -1,0 +1,37 @@
+[workspace]
+resolver = "3"
+members = ["crates/pods-cli", "crates/pods-core", "crates/pods-todo"]
+default-members = ["crates/pods-cli"]
+
+[workspace.package]
+version = "0.1.0-beta.1"
+edition = "2024"
+rust-version = "1.99"
+license = "0BSD"
+repository = "https://github.com/PodUtils/pods"
+homepage = "https://github.com/PodUtils/pods"
+publish = false
+
+[workspace.metadata.pods]
+crates-io = false
+
+[workspace.dependencies]
+pods-core = { path = "crates/pods-core", version = "0.1.0-beta.1" }
+pod-core = { git = "https://github.com/PodUtils/podcrates", tag = "v0.93.0", default-features = false }
+pod-manual = { git = "https://github.com/PodUtils/podcrates", tag = "v0.93.0" }
+pod-todo = { git = "https://github.com/PodUtils/podcrates", tag = "v0.93.0" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

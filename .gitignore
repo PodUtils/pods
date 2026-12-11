@@ -1,4 +1,6 @@
 /target
+/dist
+/image-bin
 /.work
 /.claude/worktrees
 *.swp
