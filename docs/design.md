@@ -1,6 +1,6 @@
 # pods design
 
-This document specifies the installer contract. It does not state that all
+This document specifies the planned installer contract. It does not state that all
 commands are implemented. Each command must reject unsupported operations
 with a true error. The executable name is `pods`. Reserve `pod` for existing
 tools. Do not install a `pod` alias.
@@ -15,11 +15,13 @@ pods update [TOOL...] [--trial-command FILE]
 pods rollback [TOOL...] [--generation ID]
 pods list [--json]
 pods sync --lockfile FILE [--trial-command FILE]
+pods bundle create --lockfile FILE -o bundle.tar.gz
 pods bundle create --lockfile FILE --output DIR
+pods bundle install bundle.tar.gz [--lock-sha256 SHA256]
 pods bundle install --bundle DIR [--lock-sha256 SHA256]
 pods verify [TOOL...] [--json]
 pods man [COMMAND]
-pods version
+pods --version
 ```
 
 `--prefix` selects one installation. A command must use that selection for
@@ -61,7 +63,9 @@ stdout. A command must never put a secret in either stream.
 | 7 | A required permitted network request failed. |
 | 8 | Recovery needs operator action after an interrupted transaction. |
 
-An unsupported command must return 5. It must not return success. Signals
+An unsupported planned operation must return 5. An unknown command in the
+bootstrap CLI can return the syntax code 2. This document does not add
+these commands to that bootstrap. It must not return success. Signals
 use the host's normal termination status. JSON errors must use the same
 code as text errors.
 
@@ -147,7 +151,11 @@ agreement before implementation.
 
 ## Offline bundle contract
 
-A bundle contains the canonical lockfile, exact artifacts, signed release
+A bundle can be a directory or a canonical `.tar.gz` archive. The archive
+uses relative member names, stable ordering and normalized metadata. Read
+and validate its member table before safe extraction into private staging.
+Reject links, traversal, duplicate names and writes outside staging. A
+bundle contains the canonical lockfile, exact artifacts, signed release
 indexes, Sigstore bundles and pinned trusted-root material needed by the
 offline verifier. Use relative names. Include a canonical manifest with
 the size and SHA-256 of every payload file. A separate lock digest can pin
