@@ -100,6 +100,20 @@ The facts of each host:
 
 ## The watchers
 
+### Windows checkout
+
+Git Bash can lack `flock`. Run session startup in an authorized Linux
+substrate with the selected checkout mounted. It needs git, Python 3,
+curl, sha256sum, flock and timeout. Load cloud-env.sh inside that shell.
+Keep `.work` on the checkout so the native shell can read watcher logs.
+Native Windows Cargo checks can run separately. Do not run two Cargo
+builds at the same time.
+
+Record each test container in an ignored resource ledger before creation.
+Use the container engine's exec command for repeat checks. Remove only
+recorded test resources after verification. Do not stop unrelated WSL
+distributions or existing remote services.
+
 `PodUtils/podcrates:scripts/agent/watch.py` (the issues, the pull requests
 and the COORD messages of PodUtils, and the Actions runs of pods) and
 `PodUtils/podcrates:scripts/agent/runs.py` (the Actions runs of pods,

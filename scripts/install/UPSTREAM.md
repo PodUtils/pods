@@ -12,6 +12,9 @@ The three shared files come from `PodUtils/podcrates` at
 All three shared files have local patches. The table gives the original
 upstream hashes.
 
+[COORD-002](https://github.com/PodUtils/pods/issues/4) tracks their shared
+adoption. Keep each local patch until a later tag passes its removal check.
+
 Use `python3 -I scripts/install/pins.py check scripts/install/pods.sh`
 to check the source installer. Use
 `python3 -I scripts/release-assets.py` to stamp the release installer.

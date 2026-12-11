@@ -1,49 +1,58 @@
 # Handoff
 
-Date: 2026-12-01.
-
 ## Current state
 
-* Repository status: skeleton only; no Rust workspace or release binary
-  exists (T-001).
-* GitHub open issues: 2 (`#1`, `#2`). All are mapped in `TODO/issues.md`
-  and `TODO/github.txt`.
-* `PodUtils/podcrates` pin for watchers and `.github/workflows/issue-sync.yml`:
-  `v0.86.0` (`22d1a7557c982b8eb5bef5b8c0e030f5ac54f6ef`).
+- Rust workspace: pods-cli, pods-core, pods-todo and pods-lab. The CLI
+  exposes help, version and generated manuals. Installer command work
+  remains in T-003 through T-007.
+- T-002 and T-009 are done. T-001 awaits CI proof. T-008 awaits final
+  cleanup and CI proof.
+- Tailbridge is a self-contained script. Its skill, manual, platform
+  guide, feature map and upstream contract are embedded.
+- Open GitHub issues #1 through #4 are mapped in TODO/issues.md and
+  TODO/github.txt.
+- No pods release is published. Release and publish workflows have
+  separate dry-run paths. Crates.io publication is disabled.
 
-## Open GitHub issues
+## Pins
 
-| Issue | Kind | Summary | Entries |
-| --- | --- | --- | --- |
-| #1 | tracker | cfb ask A-X-24: umbrella installer (`install`, `pin`, `update`, `rollback`, `list --json`, signature verify, no root, Windows) | T-003 |
-| #2 | report | Hermetic `pods.lock`, offline airgapped `pods bundle`, signed rollback floor (`PodUtils/podcrates@T-830`), atomic multi-tool upgrade rollback, `pods verify --json` | T-004, T-005, T-006, T-007 |
+- Rust toolchain: 1.99. Workspace dependencies use podcrates v0.93.0,
+  commit 086843651c287c8fa4301fa841af12ed305f2e7c.
+- Tailbridge default podnet: v0.4.0-beta.25.
+- Tailbridge default patched Tailscale: tailscale-ws-1.106.4.4.
+- Watcher source pin: 22d1a7557c982b8eb5bef5b8c0e030f5ac54f6ef.
+  Session startup verifies its source digests. Issue sync remains pinned
+  to podcrates v0.86.0.
+- Local shared-installer fixes remain in scripts/install. UPSTREAM.md
+  records original hashes and patch removal checks. COORD-002 in GitHub
+  #4 tracks shared adoption.
 
-## Relevant upstream crates in `PodUtils/podcrates` (`v0.86.0`)
+## Verification
 
-* Existing crates ready to consume on bootstrap: `pod-release` (Sigstore
-  keyless verification and release index parsing), `pod-extract` (safe
-  archive extraction), `pod-beneath` (`openat2`-confined path handling),
-  `pod-hostprobe` (mount `noexec` and host capability checks), `pod-core`,
-  `pod-manual`, `pod-lab`, `pod-todo`, `pod-testkit`, `pod-proxy`,
-  `pod-tls`.
-* Upstream work to watch: signed minimum-version rollback floor in
-  `pod-release` (`PodUtils/podcrates@T-830`, `PodUtils/podcrates#277`).
+- Native Windows tests and GNU/musl tests pass. Both musl release target
+  headers have no PT_INTERP or DT_NEEDED.
+- Shared strict lab profiles run the real CLI and offline installer.
+  Unavailable mount profiles return 125 before running a payload.
+- Vendor patch checks pass 59 archive/error cases and 24 private-input,
+  fallback and signal cases. Independent installer QA passes 24 cases.
+- Tailbridge passes isolated cloud, host, binary CONNECT, streaming,
+  archive, portable and deterministic-generation checks.
+- Live x86_64 tests pass ephemeral and persistent enrollment, unknown-UID
+  SSH, separate-tailnet isolation, authorized relay selection/removal,
+  final host shell/status/doctor, and binary HTTP/SOCKS5 transfers.
+- Static OpenSSH 10.6p2 builds on Alpine. Stock Tailscale passes checksum,
+  static ELF, and ordinary-user start/stop checks.
+- Current proof and limits are in docs/tailbridge-validation.md.
 
-## First steps for a fresh session
+## Work order
 
-1. Run `sh scripts/session-start.sh` (or `--no-watchers` plus the two
-   `--run-watcher` daemon tasks on Antigravity / Gemini Cloud; see
-   `docs/hosted-sessions.md`).
-2. Load `. ./scripts/cloud-env.sh`.
-3. Read `TODO/PROGRESS.md` and start at `T-001` (workspace bootstrap),
-   then `T-002` (CLI and `pods.lock` design), then `T-003` through
-   `T-007`.
+Finish the partial entries in TODO/PROGRESS.md. Then continue T-003.
+The owner placed foundations and tailbridge before the remaining umbrella
+installer commands. No owner ruling blocks that work.
 
-## Open blockers and questions
+## Coordination
 
-* No owner ruling blocks `T-001` or `T-002`.
-* Non-blocking call C1 (`docs/decisions.md`): use `pods` as the binary
-  name until the owner rules on `#1`.
-* Before implementing `T-006`, confirm whether `PodUtils/podcrates@T-830`
-  has landed in a tagged `PodUtils/podcrates` release; if not, send a
-  COORD issue `(to podcrates)` and set `T-006` to `blocked`.
+COORD-001 in GitHub #3 proposes the pods.lock schema to podinit. Shared
+parser acceptance is pending. Do not claim cross-project compatibility.
+Runtime shim issues and release-removal checks are in
+docs/tailbridge-upstream.md.

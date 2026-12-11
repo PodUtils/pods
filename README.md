@@ -6,8 +6,43 @@ prefix with no root privilege.
 
 ## Status
 
-Skeleton: design and work record only; no release exists (2026-12-01,
-T-001).
+The Rust workspace provides the CLI manual, static build checks, shared
+host-class labs, and release tooling. Installer command implementation
+remains in T-003 through T-007. No pods release is published.
+
+`tailbridge` provides the standalone cloud and host bridge. Its editable
+source uses small modules. The distribution is one self-contained file.
+
+## tailbridge
+
+```sh
+sh scripts/tailbridge --help
+sh scripts/tailbridge cloud --ephemeral
+sh scripts/tailbridge host --help
+sh scripts/tailbridge skill
+```
+
+Ordinary installs use reviewed release pins. Use `--latest` to resolve
+current releases. Use a prepared bundle for offline installation. Select
+each local or remote target explicitly. The installer does not change
+tailnet policy.
+
+The copied script includes its skill and manuals. Run `tailbridge man`,
+`tailbridge man platforms`, `tailbridge man patches`, or
+`tailbridge man features`. See the [manual](docs/tailbridge.md),
+[skill](skills/tailbridge/SKILL.md), [feature map](docs/tailbridge-features.md),
+and [verification record](docs/tailbridge-validation.md).
+
+## Development checks
+
+```sh
+sh scripts/check.sh
+sh tools/tailbridge/build.sh --check
+sh tests/tailbridge/test.sh
+```
+
+See [host-class checks](docs/lab.md) and the
+[installer contract](docs/design.md).
 
 ## Planned capabilities
 

@@ -8,7 +8,7 @@ Workspace setup, build tooling, CI gates and initial design documents for
 **Milestone:** M0
 **Priority:** P1
 **Effort:** M
-**Status:** open
+**Status:** partial
 
 ## Problem
 
@@ -53,7 +53,7 @@ cargo todo check
 **Milestone:** M0
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -80,3 +80,10 @@ exists yet in this repository (2026-12-01, T-002).
 ```sh
 pod-todo check
 ```
+
+## Done
+
+2026-12-11. `bbb7146` and `68be949` specify the CLI, exit codes, prefix,
+JSON, archive/directory bundles, and proposed schema. COORD-001 in
+GitHub #3 requests shared parser agreement. Cross-project acceptance
+remains pending. The current record passes `pod-todo check`.

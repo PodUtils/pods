@@ -219,6 +219,15 @@ fallback checks SHA-256 when native hash programs are absent. Podnet needs
 a supported Linux architecture and permitted containment capabilities.
 Userspace Tailscale needs no TUN or kernel route changes.
 
+Managed nodes can expose private loopback listeners with
+`--http-proxy-listen 127.0.0.1:1056` and
+`--socks5-listen 127.0.0.1:1055`. These are saved per node. The defaults
+are disabled. `--no-http-proxy` and `--no-socks5` remove the selections.
+Only loopback addresses and valid TCP ports are accepted. The selected
+HTTP listener gives `host curl` a direct userspace fallback when podnet
+containment is unavailable. Podnet and the stock-node fallback remain
+available. No global application proxy setting changes.
+
 Use `--prefix DIR` for durable storage. `--persistent-identity` keeps
 enrollment across daemon restarts. `--ephemeral` uses memory state and
 needs another browser approval after a daemon restart or binary update.
@@ -347,9 +356,17 @@ sh scripts/tailbridge host doctor
 remote POSIX sh otherwise. The script cannot also read data from stdin.
 `ps` sends UTF-8 code as base64. Large scripts use a stdin transport to
 avoid Windows command-line limits. It keeps stdout, stderr and exit
-status separate. Output loses carriage returns. PowerShell operations
+status separate. Output loses carriage returns. To return a native
+program's code from PowerShell, end that script with `exit $LASTEXITCODE`.
+PowerShell's native-program status variable is separate from an explicit
+script exit status. PowerShell operations
 require a PowerShell default SSH shell. Both commands return the remote
 script's status. SSH errors use 255.
+
+PowerShell output uses separate FIFO filters. With `stdbuf`, partial
+output is available before the command ends. Minimal hosts without that
+optional utility retain the original binary-safe `tr` path. That path
+can buffer partial output when its destination is a pipe.
 
 `curl` uses the selected local tailnet HTTP proxy first. If the TCP
 connection fails before an application request, it can use podnet through
@@ -388,7 +405,8 @@ portable version. If resolution fails, it tries the newest upstream
 portable release. `--source upstream` selects that source directly.
 `--version` pins an exact portable version.
 
-The source path checks the SHA-256 from the OpenSSH release notes before
+The source path checks the SHA-256 from the exact portable release notes,
+then the base release notes when needed, before
 building. It needs a musl compiler, compatible static OpenSSL/zlib
 libraries, make, readelf, base64 and 10 GB of free space. Use
 `BRIDGE_BUILD_CPPFLAGS` and `BRIDGE_BUILD_LDFLAGS` for private static
@@ -402,10 +420,16 @@ installation. Select the resulting client with setup `--ssh`.
 downloads the current stable architecture tarball and published SHA-256.
 It checks static ELF linkage before installation. Platform transport skips
 that download. Stock binaries are optional tools. They do not replace a
-running managed patched node or its verification record. Start a stock
-node explicitly with userspace networking, a private socket, private
-state, and loopback-only HTTP/SOCKS listeners when needed. Then pass its
+running managed patched node or its verification record. Use
+`host start-stock` and `host stop-stock` for that private ephemeral node.
+It uses userspace networking, a private socket, private state and
+loopback-only HTTP/SOCKS listeners. Then pass its
 socket and client path to host setup.
+
+`host install-tools` lists the original optional jq, SSHFS, rsync and
+Python prerequisites. `host install-tools --install-deps` installs them
+with apt-get only from an authorized root shell or passwordless sudo.
+The baseline runtime does not need these optional tools.
 
 `host keys --help` gives the optional API commands. These need curl for
 network requests. `warn` needs no network or token. `mint-key` creates a
@@ -489,7 +513,7 @@ policy can change independently of this tool.
 | Codespaces or dev container | `postCreateCommand` or a supported feature | Use `postStartCommand` on each start. Native Tailscale features can need TUN/capabilities; this private userspace mode does not. |
 | GitHub Actions | Workflow setup step or reviewed Tailscale action | Keep the node within the job. Use action cleanup or stop/logout explicitly. Use OIDC or an ephemeral scoped key when supported. |
 | Antigravity remote agent | `.agents/environment.json` or project setup | Use supported terminals or daemon tasks. A fresh shell must reload the private host profile. Do not assume exports survive. |
-| Jules or another retired/restricted service | Provider-supported export/setup interface only | Confirm that new sessions are supported. Do not infer support from an old setup recipe. |
+| Jules or another service | Provider-supported export/setup interface only | Confirm that new sessions are supported. Do not infer support from an old setup recipe. |
 | Other Linux VM/container | Explicit setup command | Run the installed controller at each supported start. Check uid, private storage, egress and process lifetime. |
 
 Use `host setup` in a start hook only after the intended node is connected.
@@ -637,8 +661,8 @@ sh scripts/check-install.sh
 
 ## Integrity and policy boundaries
 
-Relay use stays explicit. The public relay addresses are discovery
-defaults only when the operator selects that service. A relay does not
+Relay use stays explicit. The public relay addresses are documented
+service choices. Use only the service selected by the operator. A relay does not
 grant a host-policy exception or change tailnet grants. Keep destination
 TLS validation and SSH host-key checks enabled.
 
@@ -671,8 +695,8 @@ is not a cloud-node prefix. Neither format is the `pods.lock` contract.
 | Control protocol on port 443 | Managed and stock daemon `TS_FORCE_NOISE_443=true`. |
 | Disable upstream log upload | Managed default; stock `BRIDGE_TS_NOLOGS`. |
 | Private socket and transient state | Managed ephemeral state; stock `start-stock` uses `--state=mem:`. |
-| Existing-daemon reuse | Managed unchanged rerun; stock pid plus process-start identity check. |
-| Local SOCKS and HTTP listener | Stock `BRIDGE_SOCKS_ADDR`/`BRIDGE_HTTP_ADDR`; loopback only. |
+| Existing-daemon reuse | Managed unchanged rerun; stock boot ID, pid and process-start identity check. |
+| Local SOCKS and HTTP listener | Cloud `--socks5-listen`/`--http-proxy-listen`, or stock `BRIDGE_SOCKS_ADDR`/`BRIDGE_HTTP_ADDR`; loopback only. |
 | Accept approved subnet routes | Explicit setup `--accept-routes` for auth-key enrollment. Policy approval remains external. |
 | OpenSSH user-key login | Setup `--ssh-auth key` with a private key file. |
 | Tailscale SSH without user key | Setup `--ssh-auth tailscale` for a supported Linux host. |
@@ -692,7 +716,7 @@ is not a cloud-node prefix. Neither format is the `pods.lock` contract.
 | `host-sh` literal/file/stdin | `host sh CODE`, `-f FILE`, or `-`; Bash with POSIX sh fallback. |
 | `host-ps` literal/file/stdin | `host ps CODE`, `-f FILE`, or `-`; UTF-8/base64 through stdin. |
 | Windows long-script fallback | Stdin transfer for every size; no script payload in argv. |
-| Windows plain separated output | Remove CR from both streams and retain SSH/remote status. |
+| Windows plain separated output | Stream both outputs through private FIFO filters, remove CR, and retain SSH/remote status. |
 | Host HTTP proxy first | `host curl` uses the selected loopback HTTP listener. |
 | Podnet HTTP fallback | Retry only a connection failure, through the selected LocalAPI socket. |
 | Platform proxy HTTP | Scoped curl `--proxytunnel` with the explicit proxy. |
@@ -714,7 +738,7 @@ is not a cloud-node prefix. Neither format is the `pods.lock` contract.
 | Explicit portable version pin | `host install-ssh --version VERSION`. |
 | Existing system SSH client | `host install-ssh --source system`, or setup `--ssh`. |
 | Checked source build | Release-note SHA-256, musl/static dependencies, then ELF interpreter/dependency checks. |
-| Optional package installation | Explicit `--install-deps` uses apt-get and authorized root/passwordless sudo. |
+| Optional package installation | Explicit `host install-tools --install-deps`, or source-build `--install-deps`, uses apt-get and authorized root/passwordless sudo. |
 | Optional podnet installation | Cloud verified payload includes podnet; no unchecked installer download. |
 | SSHFS/rsync prerequisites | Optional host tools; install through the operator's approved package procedure. |
 | Tailscale auth-key mint | `host keys mint-key`, selected tag, 1..90 days. |
@@ -740,7 +764,7 @@ is not a cloud-node prefix. Neither format is the `pods.lock` contract.
 | `BRIDGE_TAILNET` | Own or platform default. |
 | `BRIDGE_CONNECT_PROXY` | Explicit authorized platform CONNECT proxy. |
 | `BRIDGE_TAG` | Key enrollment and API tag default. New default is `tag:cloud-agents`. |
-| `BRIDGE_SESSION_ID` | Use cloud `--hostname` explicitly. The managed node otherwise uses its saved random name. |
+| `BRIDGE_SESSION_ID` | `host install` derives a sanitized hostname unless `--hostname` is explicit. Stock start saves it for key enrollment. |
 | `BRIDGE_MOUNT_PATH`, `BRIDGE_MOUNT_DIR`, `BRIDGE_MOUNT` | Selected remote files, local mount and mount opt-out. |
 | `BRIDGE_HEALTH` | Optional setup health check; `--health`/`--no-health` override it. |
 | `BRIDGE_TS_NOLOGS` | Stock daemon log-upload choice. Managed daemon disables upload. |
@@ -751,10 +775,10 @@ is not a cloud-node prefix. Neither format is the `pods.lock` contract.
 | `BRIDGE_SSH_BIN`, `BRIDGE_SSH` | Explicit OpenSSH client selection. |
 | `BRIDGE_SOCKET` | Explicit own-node socket default. |
 | `BRIDGE_HTTP_PROXY` | Explicit loopback own-node HTTP proxy. |
-| `BRIDGE_SSH_CONFIG`, `BRIDGE_MNT` | The profile's config/mount replaces implicit external state; `host env` prints its SSH config path. |
+| `BRIDGE_SSH_CONFIG`, `BRIDGE_MNT` | Explicit external private SSH configuration and mount selection; `host env` exports the effective values. |
 | `BRIDGE_LAN_URL` | Explicit authorized service health probe. |
 | `BRIDGE_OPENSSH_SOURCE`, `BRIDGE_OPENSSH_VERSION` | Optional static-client source and version. |
-| `BRIDGE_PODNET`, `PODNET_VERSION` | The cloud payload supplies podnet; use cloud `--podnet-tag` for a pin. No unchecked optional install script. |
+| `BRIDGE_PODNET`, `PODNET_VERSION` | The cloud payload supplies podnet. `host install` maps `PODNET_VERSION` unless `--podnet-tag` is explicit. No unchecked optional install script. |
 | `TS_API_KEY`, `TS_BRIDGE_META` | Optional administrative token and private key-metadata path. |
 
 No token, key, device ID or real host value is embedded in a public file.
@@ -904,6 +928,929 @@ function value(path,depth, c,k,n,start,t){
 END{if(!BAD){I=1;value("",0);ws();if(I<=length(S))fail()}}
 BRIDGE_JSON_AWK
 }
+# shellcheck shell=sh disable=SC2034
+# Host commands require an explicit destination and a private configuration.
+tb_host_error() { tb_he_text=$(printf '%s' "$*" | LC_ALL=C tr '\000-\037\177' ' '); printf 'tailbridge host: %s\n' "$tb_he_text" >&2; return 1; }
+tb_host_quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+tb_host_cleanup() {
+    for tb_hc_child in "${TBH_SSH_PID:-}" "${TBH_OUT_PID:-}" "${TBH_ERR_PID:-}"; do
+        [ -n "$tb_hc_child" ] || continue
+        kill -TERM "$tb_hc_child" 2>/dev/null || :
+        kill -KILL "$tb_hc_child" 2>/dev/null || :
+        wait "$tb_hc_child" 2>/dev/null || :
+    done
+    rm -rf "$WORK"
+}
+tb_host_bounded() {
+    tb_hb_limit=$1; shift
+    for tb_hb_timeout in timeout gtimeout; do
+        if command -v "$tb_hb_timeout" >/dev/null 2>&1 && "$tb_hb_timeout" --help 2>&1 | grep -q 'kill-after'; then "$tb_hb_timeout" -k 2 "$tb_hb_limit" "$@"; return $?; fi
+    done
+    [ -d /proc/self ] || { tb_host_error 'bounded operations need timeout or Linux proc'; return 1; }
+    "$@" & tb_hb_child=$!
+    tb_hb_ticks=$(tb_host_stock_identity "$tb_hb_child" 2>/dev/null || :)
+    (
+        tb_hb_timer=
+        trap '[ -z "$tb_hb_timer" ] || kill "$tb_hb_timer" 2>/dev/null; [ -z "$tb_hb_timer" ] || wait "$tb_hb_timer" 2>/dev/null; exit 0' TERM INT
+        sleep "$tb_hb_limit" & tb_hb_timer=$!; wait "$tb_hb_timer"
+        [ -n "$tb_hb_ticks" ] && [ "$(tb_host_stock_identity "$tb_hb_child" 2>/dev/null)" = "$tb_hb_ticks" ] && kill -TERM "$tb_hb_child" 2>/dev/null || :
+        sleep 2 & tb_hb_timer=$!; wait "$tb_hb_timer"
+        [ -n "$tb_hb_ticks" ] && [ "$(tb_host_stock_identity "$tb_hb_child" 2>/dev/null)" = "$tb_hb_ticks" ] && kill -KILL "$tb_hb_child" 2>/dev/null || :
+    ) & tb_hb_guard=$!
+    if wait "$tb_hb_child"; then tb_hb_rc=0; else tb_hb_rc=$?; fi
+    kill -TERM "$tb_hb_guard" 2>/dev/null || :
+    wait "$tb_hb_guard" 2>/dev/null || :
+    return "$tb_hb_rc"
+}
+tb_host_safe() { case $1 in ''|*[!A-Za-z0-9_.:@%+-]*) return 1;; esac; }
+tb_host_path() { case $1 in /*) :;; *) return 1;; esac; case $1 in *[!A-Za-z0-9_./:@%+-]*|*/../*|*/..|*/./*|*/.) return 1;; esac; }
+tb_host_ancestors() {
+    tb_ha_path=$1
+    while [ "$tb_ha_path" != / ]; do
+        [ ! -L "$tb_ha_path" ] || { tb_host_error 'private path has a link ancestor'; return 1; }
+        if [ -d "$tb_ha_path" ]; then
+            tb_ha_info=$(ls -ldn "$tb_ha_path") || return 1
+            set -- $tb_ha_info
+            if [ "$(printf '%s' "$1" | cut -c6,9)" != '--' ]; then
+                case $1:$3 in ?????????t*:0|?????????T*:0) :;; *) tb_host_error 'private path has a writable ancestor'; return 1;; esac
+            fi
+        fi
+        tb_ha_path=$(dirname "$tb_ha_path")
+    done
+}
+tb_host_private() {
+    tb_host_path "$1" && tb_host_ancestors "$1" || return 1
+    [ ! -L "$1" ] || { tb_host_error 'private directory is a link'; return 1; }
+    mkdir -p "$1" || return 1
+    [ "$(ls -nd "$1" | awk '{print $3}')" = "$(id -u)" ] || { tb_host_error 'private directory has another owner'; return 1; }
+    chmod 700 "$1" || return 1
+}
+tb_host_help() {
+    cat <<'HELP'
+Usage: tailbridge host COMMAND [OPTIONS]
+Commands:
+  install        Install the verified Linux node. Pass cloud install options.
+  install-ssh    Select system SSH or build a checked static musl client.
+  install-tools  Show optional tools; --install-deps installs apt prerequisites.
+  install-stock Install checked stock Tailscale clients as an optional fallback.
+  start-stock, stop-stock   Manage an explicitly installed stock private node.
+  setup, up      Configure an explicit host. Enroll with an optional auth key.
+  sh CODE|-|-f FILE   Run shell code on the configured host.
+  ps CODE|-|-f FILE   Run PowerShell code on the configured Windows host.
+  curl [--] URL      Send curl traffic through the selected host transport.
+  doctor         Check the selected node, SSH, optional LAN URL and mount.
+  mount          Mount the selected host path read-only with sshfs.
+  unmount        Unmount only the configured mount point.
+  env            Print exports for the selected private host profile.
+  http-connect PROXY HOST PORT   Open an authorized HTTP CONNECT tunnel.
+  keys COMMAND   Manage tagged enrollment keys. Use keys --help.
+Setup options:
+  --target HOST --user USER      Required host and account.
+  --prefix DIR                  Private host profile directory.
+  --transport own|platform      Private node or platform network.
+  --socket PATH --tailscale BIN  Existing private node socket and client.
+  --ssh BIN                     OpenSSH client, default ssh.
+  --ssh-auth key|tailscale       Key authentication or Tailscale SSH.
+  --key-file FILE                Private SSH user key for key mode.
+  --host-key-file FILE           Trusted public SSH host key.
+  --trust-on-first-use           Explicit first-use pin for Tailscale SSH.
+  --connect-proxy HOST:PORT      Authorized platform CONNECT proxy.
+  --auth-key-file FILE           Enroll the private node without browser login.
+  --tag TAG                      Enrollment tag, default tag:cloud-agents.
+  --mount-path PATH --mount-dir DIR   Optional read-only host files.
+  --health                      Check SSH after setup.
+  --no-health                   Skip setup health probes.
+  --accept-routes               Accept approved routes during key enrollment.
+  --no-pq                       Permit classical key exchange explicitly.
+Use TAILBRIDGE_HOST_PREFIX to select the same profile in later commands.
+Code, key files and profiles must contain no credentials intended for logs.
+Exit: 0 success; 1 failure; 2 invalid input; 7 no HTTP transport;
+      255 SSH failure. sh and ps keep the remote script exit status.
+HELP
+}
+tb_host_defaults() {
+    TBH_PREFIX=${TAILBRIDGE_HOST_PREFIX:-${BRIDGE_RUN_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/tailbridge-host}}
+    TBH_TARGET=${BRIDGE_HOST_IP:-}; TBH_USER=${BRIDGE_HOST_USER:-}
+    TBH_TRANSPORT=${BRIDGE_TAILNET:-own}; TBH_SOCKET=${BRIDGE_SOCKET:-}
+    TBH_TS=${TAILBRIDGE_TAILSCALE_BIN:-tailscale}; TBH_SSH=${BRIDGE_SSH_BIN:-${BRIDGE_SSH:-ssh}}
+    TBH_AUTH=${BRIDGE_SSH_AUTH:-key}; TBH_KEY=; TBH_HOSTKEY=; TBH_TOFU=0
+    TBH_CONFIG=${BRIDGE_SSH_CONFIG:-}
+    TBH_PROXY=${BRIDGE_CONNECT_PROXY:-}; TBH_AUTHKEY=; TBH_TAG=${BRIDGE_TAG:-tag:cloud-agents}
+    TBH_MOUNT_PATH=${BRIDGE_MOUNT_PATH:-}; TBH_MOUNT_DIR=${BRIDGE_MOUNT_DIR:-${BRIDGE_MNT:-}}
+    TBH_HEALTH=${BRIDGE_HEALTH:-0}; TBH_PQ=1; TBH_ACCEPT_ROUTES=${BRIDGE_ACCEPT_ROUTES:-false}
+}
+tb_host_parse() {
+    while [ "$#" -gt 0 ]; do
+        case $1 in
+            --trust-on-first-use) TBH_TOFU=1; shift; continue;;
+            --health) TBH_HEALTH=1; shift; continue;;
+            --no-health) TBH_HEALTH=0; shift; continue;;
+            --accept-routes) TBH_ACCEPT_ROUTES=true; shift; continue;;
+            --no-pq) TBH_PQ=0; shift; continue;;
+            -h|--help) tb_host_help; return 3;;
+        esac
+        [ "$#" -ge 2 ] || { tb_host_error 'option needs a value'; return 2; }
+        case $1 in
+            --prefix) TBH_PREFIX=$2;; --target) TBH_TARGET=$2;; --user) TBH_USER=$2;;
+            --transport) TBH_TRANSPORT=$2;; --socket) TBH_SOCKET=$2;; --tailscale) TBH_TS=$2;;
+            --ssh) TBH_SSH=$2;; --ssh-auth) TBH_AUTH=$2;; --key-file) TBH_KEY=$2;;
+            --host-key-file) TBH_HOSTKEY=$2;; --connect-proxy) TBH_PROXY=$2;;
+            --auth-key-file) TBH_AUTHKEY=$2;; --tag) TBH_TAG=$2;;
+            --mount-path) TBH_MOUNT_PATH=$2;; --mount-dir) TBH_MOUNT_DIR=$2;;
+            *) tb_host_error 'unknown setup option'; return 2;;
+        esac
+        shift 2
+    done
+}
+tb_host_save() {
+    for tb_hs_name in TARGET USER TRANSPORT SOCKET TS SSH AUTH PROXY MOUNT_PATH MOUNT_DIR; do
+        tb_hs_value=
+        eval 'tb_hs_value=$TBH_'"$tb_hs_name"
+        printf 'TBH_%s=' "$tb_hs_name"; tb_host_quote "$tb_hs_value"; printf '\n'
+    done > "$TBH_PREFIX/profile.new" || return 1
+    mv "$TBH_PREFIX/profile.new" "$TBH_PREFIX/profile"
+}
+tb_host_load() {
+    tb_host_path "$TBH_PREFIX" || { tb_host_error 'profile path must be an absolute safe path'; return 2; }
+    tb_host_ancestors "$TBH_PREFIX" || return 1
+    if [ ! -f "$TBH_PREFIX/profile" ] && [ "${BRIDGE_MODE:-off}" = on ]; then tb_host_setup || return $?; fi
+    if [ -f "$TBH_PREFIX/profile" ] && [ ! -L "$TBH_PREFIX/profile" ]; then
+        [ "$(ls -nd "$TBH_PREFIX" | awk '{print $3}')" = "$(id -u)" ] || return 1
+        [ "$(ls -ld "$TBH_PREFIX" | cut -c5-10)" = '------' ] || { tb_host_error 'profile directory is not private'; return 1; }
+        . "$TBH_PREFIX/profile"
+    elif [ -z "$TBH_CONFIG" ]; then tb_host_error 'no host profile; run host setup'; return 1; fi
+    [ -n "$TBH_CONFIG" ] || TBH_CONFIG=$TBH_PREFIX/ssh_config
+    tb_host_path "$TBH_CONFIG" && tb_host_ancestors "$(dirname "$TBH_CONFIG")" || return 1
+    [ -r "$TBH_CONFIG" ] && [ ! -L "$TBH_CONFIG" ] || { tb_host_error 'selected SSH config is not a readable regular private file'; return 1; }
+    [ "$(ls -ln "$TBH_CONFIG" | awk '{print $3}')" = "$(id -u)" ] && [ "$(ls -l "$TBH_CONFIG" | cut -c5-10)" = '------' ] || { tb_host_error 'selected SSH config is not private'; return 1; }
+    [ -z "${BRIDGE_MNT:-}" ] || TBH_MOUNT_DIR=$BRIDGE_MNT
+}
+tb_host_env() {
+    printf 'export TAILBRIDGE_HOST_PREFIX='; tb_host_quote "$TBH_PREFIX"; printf '\n'
+    printf 'export BRIDGE_SSH_CONFIG='; tb_host_quote "${TBH_CONFIG:-$TBH_PREFIX/ssh_config}"; printf '\n'
+    printf 'export BRIDGE_SSH='; tb_host_quote "$TBH_SSH"; printf '\n'
+    printf 'export BRIDGE_SOCKET='; tb_host_quote "$TBH_SOCKET"; printf '\n'
+    printf 'export BRIDGE_MNT='; tb_host_quote "$TBH_MOUNT_DIR"; printf '\n'
+}
+tailbridge_host_dispatch() {
+    umask 077
+    tb_host_defaults
+    tb_hd_command=${1:---help}; [ "$#" -eq 0 ] || shift
+    case $tb_hd_command in -h|--help|help) tb_host_help; return 0;; esac
+    WORK=$(mktemp -d "${TMPDIR:-/tmp}/tailbridge-host.XXXXXXXX") || return 1
+    trap 'tb_host_cleanup' EXIT
+    trap 'exit 130' INT; trap 'exit 143' TERM
+    emit_helpers
+    case $tb_hd_command in
+        setup|up)
+            if [ "${1:-}" = --best-effort ]; then shift; if tb_host_setup "$@"; then :; else tb_host_error 'setup failed in best-effort mode' || :; fi; return 0; fi
+            tb_host_setup "$@"; return $?;;
+        install) tb_host_install_node "$@"; return $?;;
+        install-ssh) tb_host_install_ssh "$@"; return $?;;
+        install-tools) tb_host_install_tools "$@"; return $?;;
+        install-stock) tb_host_install_stock "$@"; return $?;;
+        start-stock) tb_host_start_stock "$@"; return $?;;
+        stop-stock) tb_host_stop_stock "$@"; return $?;;
+        keys) tb_host_keys "$@"; return $?;;
+        http-connect) tb_host_connect "$@"; return $?;;
+    esac
+    case $tb_hd_command in sh|ps|curl|doctor|mount|unmount|env) :;; *) tb_host_error 'unknown host command'; return 2;; esac
+    case ${1:-} in -h|--help) tb_host_help; return 0;; esac
+    tb_host_load || return $?
+    case $tb_hd_command in
+        sh|ps) tb_host_script "$tb_hd_command" "$@";;
+        curl) tb_host_curl "$@";; doctor) tb_host_doctor "$@";;
+        mount) tb_host_mount;; unmount) tb_host_unmount;; env) tb_host_env;;
+        *) tb_host_error 'unknown host command'; return 2;;
+    esac
+}
+
+# shellcheck shell=sh
+# Optional client builds must pass ELF checks before activation.
+tb_host_fetch() {
+    if command -v curl >/dev/null 2>&1; then
+        curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 20 --max-time 180 "$1" --output "$2"
+    elif command -v wget >/dev/null 2>&1; then
+        # Refuse redirects when wget cannot prove an HTTPS-only redirect chain.
+        wget -q -T 180 --max-redirect=0 -O "$2" "$1"
+    else tb_host_error 'download requires curl or wget'; return 1; fi
+}
+tb_host_session_hostname() {
+    tb_hsh_id=$(printf '%s' "${BRIDGE_SESSION_ID#cse_}" | LC_ALL=C tr -cd 'A-Za-z0-9' | tr 'A-Z' 'a-z' | cut -c1-20)
+    printf 'agent-%s\n' "${tb_hsh_id:-x}"
+}
+tb_host_install_node() {
+    tb_hin_hostname=0; tb_hin_podnet=0
+    for tb_hin_arg in "$@"; do
+        case $tb_hin_arg in --hostname|--hostname=*) tb_hin_hostname=1;; --podnet-tag|--podnet-tag=*) tb_hin_podnet=1;; esac
+    done
+    if [ "$tb_hin_hostname" -eq 0 ] && [ -n "${BRIDGE_SESSION_ID:-}" ]; then set -- "$@" --hostname "$(tb_host_session_hostname)"; fi
+    if [ "$tb_hin_podnet" -eq 0 ] && [ -n "${PODNET_VERSION:-}" ]; then set -- "$@" --podnet-tag "$PODNET_VERSION"; fi
+    sh "$0" cloud --no-login --prefix "$TBH_PREFIX/node" "$@"
+}
+tb_host_install_tools() {
+    if [ "$#" -eq 0 ]; then printf '%s\n' 'Optional host tools: jq, sshfs, rsync, Python 3. Use --install-deps for authorized apt installation.'; return 0; fi
+    [ "$#" -eq 1 ] && [ "$1" = --install-deps ] || return 2
+    command -v apt-get >/dev/null 2>&1 || { tb_host_error 'no apt-get; install the selected optional tools manually'; return 1; }
+    if [ "$(id -u)" -eq 0 ]; then
+        DEBIAN_FRONTEND=noninteractive apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q jq sshfs rsync python3
+    elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+        sudo -n env DEBIAN_FRONTEND=noninteractive apt-get update -q && sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -q jq sshfs rsync python3
+    else tb_host_error 'optional tool installation needs authorized root or passwordless sudo'; return 1; fi
+}
+tb_host_hash() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
+    elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | awk '{print $1}'
+    elif command -v openssl >/dev/null 2>&1; then openssl dgst -sha256 "$1" | awk '{print $NF}'
+    else od -An -v -tu1 "$1" | awk -f "$WORK/sha256.awk"; fi
+}
+tb_host_ssh_version() {
+    if [ -n "$TBHI_VERSION" ]; then printf '%s\n' "$TBHI_VERSION"; return; fi
+    if [ "$TBHI_SOURCE" = win32 ]; then
+        if tb_host_fetch "https://api.github.com/repos/PowerShell/Win32-OpenSSH/releases?per_page=10&n=$(date +%s)-$$" "$WORK/win32.json" && awk -f "$WORK/json.awk" "$WORK/win32.json" > "$WORK/win32.tsv"; then
+            tb_hiv_tag=$(awk -F '\t' '
+                $1~/^\/[0-9]+\/tag_name$/{split($1,a,"/");tag[a[2]]=$3}
+                $1~/^\/[0-9]+\/draft$/{split($1,a,"/");draft[a[2]]=$3}
+                END{for(i=0;i<10;i++)if(draft[i]=="false"&&tag[i]!=""){print tag[i];exit}}' "$WORK/win32.tsv")
+            tb_hiv_version=$(printf '%s\n' "$tb_hiv_tag" | sed -nE 's/^v?([0-9]+)\.([0-9]+)\.[0-9]+\.[0-9]+(p[0-9]+).*/\1.\2\3/p')
+            if [ -n "$tb_hiv_version" ]; then printf '%s\n' "$tb_hiv_version"; return; fi
+        fi
+        printf '%s\n' 'tailbridge host: Win32 version lookup failed; try the upstream release' >&2
+    fi
+    tb_host_fetch "https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/?n=$(date +%s)-$$" "$WORK/openssh-index" || return 1
+    grep -oE 'openssh-[0-9]+\.[0-9]+p[0-9]+\.tar\.gz' "$WORK/openssh-index" | sed 's/^openssh-//;s/\.tar\.gz$//' | awk '
+        {split($0,a,"[.p]");if(a[1]+0>major||(a[1]+0==major&&a[2]+0>minor)||(a[1]+0==major&&a[2]+0==minor&&a[3]+0>patch)){major=a[1]+0;minor=a[2]+0;patch=a[3]+0;v=$0}}
+        END{if(v=="")exit 1;print v}'
+}
+tb_host_static_elf() {
+    readelf -h "$1" >/dev/null 2>&1 &&
+        readelf -l "$1" > "$WORK/elf-program" && readelf -d "$1" > "$WORK/elf-dynamic" || return 1
+    ! grep -q 'INTERP' "$WORK/elf-program" && ! grep -q '(NEEDED)' "$WORK/elf-dynamic"
+}
+tb_host_ssh_checksum() {
+    tb_hsc_re=$(printf '%s' "$TBHI_VERSION" | sed 's/\./\\./g')
+    for tb_hsc_note in "$TBHI_VERSION" "${TBHI_VERSION%p*}"; do
+        if tb_host_fetch "https://www.openssh.org/txt/release-$tb_hsc_note?n=$(date +%s)-$$" "$WORK/openssh-notes" 2>/dev/null; then
+            sed -nE "s/^[[:space:]]*-?[[:space:]]*SHA256 \(openssh-${tb_hsc_re}\.tar\.gz\) = ([A-Za-z0-9+\/=]+).*/\1/p" "$WORK/openssh-notes" > "$WORK/openssh-checksum"
+            tb_hsc_count=$(wc -l < "$WORK/openssh-checksum" | tr -d ' ')
+            [ "$tb_hsc_count" -le 1 ] || { tb_host_error 'release notes contain duplicate source checksums'; return 1; }
+            if [ "$tb_hsc_count" -eq 1 ]; then cat "$WORK/openssh-checksum"; return 0; fi
+        fi
+    done
+    tb_host_error 'release notes have no matching source checksum'; return 1
+}
+tb_host_archive_check() {
+    tb_hac_archive=$1; tb_hac_root=$2
+    tar -tzf "$tb_hac_archive" > "$WORK/archive-names" 2>/dev/null || { tb_host_error 'cannot read source archive names'; return 1; }
+    awk -v root="$tb_hac_root" '
+        $0!=root && index($0,root "/")!=1 {bad=1}
+        {n=split($0,a,"/");for(i=1;i<=n;i++)if(a[i]==".."||a[i]==".")bad=1}
+        END{exit bad}' "$WORK/archive-names" || { tb_host_error 'source archive has an unexpected or unsafe member name'; return 1; }
+    tar -tvzf "$tb_hac_archive" > "$WORK/archive-types" 2>/dev/null || { tb_host_error 'cannot read source archive types'; return 1; }
+    awk -v root="$tb_hac_root" '
+        {type=substr($1,1,1);if(type!="d"&&type!="-")bad=1}
+        ($NF==root||$NF==root "/") && type!="d" {bad=1}
+        END{exit bad}' "$WORK/archive-types" || { tb_host_error 'source archive contains links or an invalid root type'; return 1; }
+}
+tb_host_install_deps() {
+    command -v apt-get >/dev/null 2>&1 || { tb_host_error 'no apt-get; install compiler, static libraries, make, readelf and base64 manually'; return 1; }
+    if [ "$(id -u)" -eq 0 ]; then
+        DEBIAN_FRONTEND=noninteractive apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q build-essential musl-tools binutils zlib1g-dev libssl-dev
+    elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+        sudo -n env DEBIAN_FRONTEND=noninteractive apt-get update -q && sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -q build-essential musl-tools binutils zlib1g-dev libssl-dev
+    else tb_host_error 'dependency installation needs an authorized root shell or passwordless sudo'; return 1; fi
+}
+tb_host_install_ssh() {
+    TBHI_SOURCE=${BRIDGE_OPENSSH_SOURCE:-win32}; TBHI_VERSION=${BRIDGE_OPENSSH_VERSION:-}
+    TBHI_CC=${BRIDGE_BUILD_CC:-musl-gcc}; TBHI_DEPS=0
+    while [ "$#" -gt 0 ]; do
+        case $1 in
+            --install-deps) TBHI_DEPS=1; shift; continue;;
+            -h|--help) printf '%s\n' 'Usage: tailbridge host install-ssh [--source win32|upstream|system] [--version VERSION] [--prefix DIR] [--compiler BIN] [--install-deps]' 'Source builds require a musl compiler and compatible static OpenSSL/zlib libraries.'; return 0;;
+        esac
+        [ "$#" -ge 2 ] || return 2
+        case $1 in --source) TBHI_SOURCE=$2;; --version) TBHI_VERSION=$2;; --prefix) TBH_PREFIX=$2;; --compiler) TBHI_CC=$2;; *) return 2;; esac
+        shift 2
+    done
+    case $TBHI_SOURCE in system) command -v ssh >/dev/null 2>&1 || { tb_host_error 'system OpenSSH client is missing'; return 1; }; printf '%s\n' 'Use the existing system OpenSSH client.'; return 0;; win32|upstream) :;; *) tb_host_error 'unknown OpenSSH source'; return 2;; esac
+    tb_host_path "$TBH_PREFIX" || { tb_host_error 'client prefix must be an absolute safe path'; return 2; }
+    [ "$TBHI_DEPS" -eq 0 ] || tb_host_install_deps || return 1
+    for tb_hi_tool in "$TBHI_CC" make readelf base64 tar; do command -v "$tb_hi_tool" >/dev/null 2>&1 || { tb_host_error 'source build dependency is missing'; return 1; }; done
+    case $("$TBHI_CC" -dumpmachine 2>/dev/null):$TBHI_CC in *musl*) :;; *) tb_host_error 'source build requires a musl compiler'; return 1;; esac
+    tb_hi_free=$(df -Pk "$WORK" | awk 'NR==2{print $4}')
+    [ "$tb_hi_free" -ge 10485760 ] || { tb_host_error 'source build requires 10 GB of free disk'; return 1; }
+    TBHI_VERSION=$(tb_host_ssh_version) || { tb_host_error 'cannot select an OpenSSH release'; return 1; }
+    printf '%s\n' "$TBHI_VERSION" | grep -Eq '^[0-9]+\.[0-9]+p[0-9]+$' || { tb_host_error 'OpenSSH version is invalid'; return 1; }
+    tb_hi_b64=$(tb_host_ssh_checksum) || return 1
+    while [ "$(( ${#tb_hi_b64} % 4 ))" -ne 0 ]; do tb_hi_b64=$tb_hi_b64=; done
+    tb_hi_sha=$(printf '%s' "$tb_hi_b64" | base64 -d 2>/dev/null | od -An -v -tx1 | tr -d ' \n')
+    [ "${#tb_hi_sha}" -eq 64 ] || { tb_host_error 'release checksum is invalid'; return 1; }
+    tb_host_fetch "https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-$TBHI_VERSION.tar.gz" "$WORK/openssh.tgz" || { tb_host_error 'cannot download the selected OpenSSH source'; return 1; }
+    [ "$(tb_host_hash "$WORK/openssh.tgz")" = "$tb_hi_sha" ] || { tb_host_error 'OpenSSH source checksum mismatch'; return 1; }
+    tb_host_archive_check "$WORK/openssh.tgz" "openssh-$TBHI_VERSION" || return 1
+    tar -xzf "$WORK/openssh.tgz" -C "$WORK" || { tb_host_error 'cannot extract the checked OpenSSH source'; return 1; }
+    tb_host_private "$TBH_PREFIX" && tb_host_private "$TBH_PREFIX/clients" || { tb_host_error 'cannot prepare private client directories'; return 1; }
+    tb_hi_dest=$TBH_PREFIX/clients/openssh-$TBHI_VERSION
+    [ ! -e "$tb_hi_dest" ] || { tb_host_error 'client version directory already exists; select it explicitly or use another prefix'; return 1; }
+    if ! (
+        cd "$WORK/openssh-$TBHI_VERSION" || exit 1
+        CC="$TBHI_CC" CPPFLAGS="${BRIDGE_BUILD_CPPFLAGS:-}" LDFLAGS="${BRIDGE_BUILD_LDFLAGS:-} -static" \
+            ./configure --prefix="$tb_hi_dest" --without-pam --without-systemd --without-selinux > "$WORK/build.log" 2>&1 &&
+            tb_host_bounded 300 make -j4 ssh ssh-keygen sftp scp >> "$WORK/build.log" 2>&1
+    ); then tb_host_error 'static OpenSSH build failed; supply musl-compatible static libraries'; return 1; fi
+    for tb_hi_binary in ssh ssh-keygen sftp scp; do
+        tb_host_static_elf "$WORK/openssh-$TBHI_VERSION/$tb_hi_binary" || { tb_host_error 'client has an ELF interpreter or shared dependency'; return 1; }
+    done
+    mkdir "$tb_hi_dest" || { tb_host_error 'cannot create the client version directory'; return 1; }
+    for tb_hi_binary in ssh ssh-keygen sftp scp; do cp "$WORK/openssh-$TBHI_VERSION/$tb_hi_binary" "$tb_hi_dest/$tb_hi_binary" && chmod 755 "$tb_hi_dest/$tb_hi_binary" || { tb_host_error 'cannot install a verified static client'; return 1; }; done
+    printf 'OpenSSH %s clients passed the static ELF checks.\n' "$TBHI_VERSION"
+    printf '%s\n' 'Select the installed ssh path with host setup --ssh.'
+}
+tb_host_install_stock() {
+    while [ "$#" -gt 0 ]; do
+        [ "$#" -eq 2 ] && [ "$1" = --prefix ] || return 2
+        TBH_PREFIX=$2; shift 2
+    done
+    [ "${BRIDGE_TAILNET:-own}" != platform ] || { printf '%s\n' 'Platform transport supplies Tailscale. No stock client was installed.'; return 0; }
+    tb_host_path "$TBH_PREFIX" || return 2
+    case $(uname -m) in x86_64|amd64) tb_hst_arch=amd64;; aarch64|arm64) tb_hst_arch=arm64;; armv7*|armv6*|arm) tb_hst_arch=arm;; i?86) tb_hst_arch=386;; *) tb_host_error 'stock Tailscale has no selected architecture mapping'; return 1;; esac
+    tb_host_fetch "https://pkgs.tailscale.com/stable/?mode=json&n=$(date +%s)-$$" "$WORK/stock.json" || return 1
+    awk -f "$WORK/json.awk" "$WORK/stock.json" > "$WORK/stock.tsv" || return 1
+    tb_hst_version=$(tb_host_key_get "$WORK/stock.tsv" /TarballsVersion) || return 1
+    tb_hst_tar=$(tb_host_key_get "$WORK/stock.tsv" "/Tarballs/$tb_hst_arch") || return 1
+    case $tb_hst_version:$tb_hst_tar in *[!A-Za-z0-9_.:-]*) return 1;; esac
+    [ -n "$tb_hst_version" ] && [ -n "$tb_hst_tar" ] || return 1
+    tb_host_fetch "https://pkgs.tailscale.com/stable/$tb_hst_tar" "$WORK/stock.tgz" && tb_host_fetch "https://pkgs.tailscale.com/stable/$tb_hst_tar.sha256" "$WORK/stock.sha" || return 1
+    tb_hst_sha=$(tr -d '[:space:]' < "$WORK/stock.sha")
+    [ "${#tb_hst_sha}" -eq 64 ] && [ "$(tb_host_hash "$WORK/stock.tgz")" = "$tb_hst_sha" ] || { tb_host_error 'stock Tailscale checksum mismatch'; return 1; }
+    tb_hst_root=${tb_hst_tar%.tgz}
+    tb_host_archive_check "$WORK/stock.tgz" "$tb_hst_root" || return 1
+    tar -xzf "$WORK/stock.tgz" -C "$WORK" || return 1
+    command -v readelf >/dev/null 2>&1 || { tb_host_error 'stock clients require readelf for static ELF checks'; return 1; }
+    for tb_hst_bin in tailscale tailscaled; do tb_host_static_elf "$WORK/$tb_hst_root/$tb_hst_bin" || { tb_host_error 'stock client is not statically linked'; return 1; }; done
+    tb_host_private "$TBH_PREFIX" && tb_host_private "$TBH_PREFIX/stock" || return 1
+    for tb_hst_bin in tailscale tailscaled; do cp "$WORK/$tb_hst_root/$tb_hst_bin" "$TBH_PREFIX/stock/$tb_hst_bin.new" && chmod 755 "$TBH_PREFIX/stock/$tb_hst_bin.new" && mv "$TBH_PREFIX/stock/$tb_hst_bin.new" "$TBH_PREFIX/stock/$tb_hst_bin" || return 1; done
+    printf '%s\n' 'Stock Tailscale clients passed checksum and static ELF checks.'
+}
+tb_host_stock_identity() {
+    [ -r "/proc/$1/stat" ] || return 1
+    awk '{sub(/^.*\) /, "");print $20}' "/proc/$1/stat"
+}
+tb_host_stock_boot() { cat /proc/sys/kernel/random/boot_id; }
+tb_host_start_stock() {
+    [ "$#" -eq 0 ] || return 2
+    tb_host_path "$TBH_PREFIX" && tb_host_private "$TBH_PREFIX" || return 1
+    if [ -n "${BRIDGE_SESSION_ID:-}" ]; then tb_host_session_hostname > "$TBH_PREFIX/stock.hostname"; fi
+    [ -x "$TBH_PREFIX/stock/tailscaled" ] || { tb_host_error 'run host install-stock first'; return 1; }
+    if [ -f "$TBH_PREFIX/stock.pid" ]; then
+        read -r tb_hss_pid tb_hss_ticks tb_hss_boot < "$TBH_PREFIX/stock.pid" || return 1
+        case $tb_hss_pid:$tb_hss_ticks in *[!0-9:]*) return 1;; esac
+        [ -n "$tb_hss_boot" ] && [ "$tb_hss_boot" = "$(tb_host_stock_boot)" ] || { tb_host_error 'saved stock record has no matching boot identity'; return 1; }
+        [ "$(tb_host_stock_identity "$tb_hss_pid")" != "$tb_hss_ticks" ] || { printf '%s\n' 'Stock private node is already running.'; return 0; }
+    fi
+    tb_hss_socks=${BRIDGE_SOCKS_ADDR:-127.0.0.1:1055}; tb_hss_http=${BRIDGE_HTTP_ADDR:-127.0.0.1:1056}
+    for tb_hss_addr in "$tb_hss_socks" "$tb_hss_http"; do
+        tb_host_proxy_address "$tb_hss_addr" || return 2
+        case $tb_hss_addr in 127.0.0.1:*|localhost:*|'[::1]:'*) :;; *) tb_host_error 'private proxies must use loopback'; return 2;; esac
+    done
+    mkdir -p "$TBH_PREFIX/stock-state" || return 1
+    tb_hss_logs=--no-logs-no-support; [ "${BRIDGE_TS_NOLOGS:-1}" = 0 ] && tb_hss_logs=
+    # An empty final argument is avoided when the operator permits log upload.
+    set -- --tun=userspace-networking --state=mem: "--statedir=$TBH_PREFIX/stock-state" "--socket=$TBH_PREFIX/stock.sock" "--socks5-server=$tb_hss_socks" "--outbound-http-proxy-listen=$tb_hss_http"
+    [ -z "$tb_hss_logs" ] || set -- "$@" "$tb_hss_logs"
+    TS_FORCE_NOISE_443=true nohup "$TBH_PREFIX/stock/tailscaled" "$@" > "$TBH_PREFIX/stock.log" 2>&1 < /dev/null &
+    tb_hss_pid=$!
+    tb_hss_ticks=$(tb_host_stock_identity "$tb_hss_pid") || return 1
+    printf '%s %s %s\n' "$tb_hss_pid" "$tb_hss_ticks" "$(tb_host_stock_boot)" > "$TBH_PREFIX/stock.pid"
+    tb_hss_wait=0
+    while [ "$tb_hss_wait" -lt 30 ]; do
+        [ ! -S "$TBH_PREFIX/stock.sock" ] || { printf '%s\n' 'Stock private node started. Select its socket and client in host setup.'; return 0; }
+        sleep 1; tb_hss_wait=$((tb_hss_wait+1))
+    done
+    tb_host_error 'stock daemon did not create its private socket'; return 1
+}
+tb_host_stop_stock() {
+    [ "$#" -eq 0 ] || return 2
+    tb_host_path "$TBH_PREFIX" || return 2
+    [ -f "$TBH_PREFIX/stock.pid" ] || return 0
+    tb_host_private "$TBH_PREFIX" || return 1
+    read -r tb_hss_pid tb_hss_ticks tb_hss_boot < "$TBH_PREFIX/stock.pid" || return 1
+    case $tb_hss_pid:$tb_hss_ticks in *[!0-9:]*) return 1;; esac
+    [ -n "$tb_hss_boot" ] && [ "$tb_hss_boot" = "$(tb_host_stock_boot)" ] || { tb_host_error 'saved stock record has no matching boot identity'; return 1; }
+    [ "$(tb_host_stock_identity "$tb_hss_pid")" = "$tb_hss_ticks" ] || { tb_host_error 'saved stock process identity no longer matches'; return 1; }
+    tb_host_bounded 10 "$TBH_PREFIX/stock/tailscale" "--socket=$TBH_PREFIX/stock.sock" logout > /dev/null 2>&1 || :
+    kill -TERM "$tb_hss_pid" || return 1
+    tb_hss_wait=0
+    while [ "$tb_hss_wait" -lt 5 ] && [ "$(tb_host_stock_identity "$tb_hss_pid" 2>/dev/null)" = "$tb_hss_ticks" ]; do sleep 1; tb_hss_wait=$((tb_hss_wait+1)); done
+    if [ "$(tb_host_stock_identity "$tb_hss_pid" 2>/dev/null)" = "$tb_hss_ticks" ]; then kill -KILL "$tb_hss_pid" || return 1; fi
+    rm -f "$TBH_PREFIX/stock.pid"
+}
+
+# shellcheck shell=sh
+# Keep API credentials and device identifiers in private files, never argv.
+tb_host_key_help() {
+    cat <<'HELP'
+Usage: tailbridge host keys [OPTIONS] COMMAND [OPTIONS]
+Commands:
+  mint-key [--days 1..90] [--out FILE] [--clipboard]
+  status [--save]     Check expiry and count tagged devices.
+  warn               Check private metadata without network access.
+  kill               Count tagged devices without deletion.
+  kill --yes --device-file FILE   Delete one selected tagged device.
+  kill --yes --all-tagged --tag TAG   Delete the explicitly selected group.
+Options: --meta FILE --tag TAG --token-file FILE
+The API token comes from TS_API_KEY or ~/.tailscale/TS_API_KEY.txt.
+The default metadata and key files are private profile files.
+No token, minted key or device identifier is printed. Do not commit metadata.
+HELP
+}
+tb_host_key_get() {
+    awk -F '\t' -v p="$2" '$1==p{n++;v=$3}END{if(n==1)print v;else exit 1}' "$1"
+}
+tb_host_key_id() { case $1 in ''|*[!A-Za-z0-9_-]*) return 1;; esac; }
+tb_host_key_api() {
+    tb_hk_method=$1; tb_hk_path=$2; tb_hk_body=${3:-}
+    [ -n "$TBHK_TOKEN" ] || { tb_host_error 'API token is missing'; return 1; }
+    tb_host_key_id "$TBHK_TOKEN" || { tb_host_error 'API token has invalid characters'; return 2; }
+    command -v curl >/dev/null 2>&1 || { tb_host_error 'key API operations require curl'; return 1; }
+    {
+        printf 'url = "https://api.tailscale.com%s"\n' "$tb_hk_path"
+        printf 'header = "Authorization: Bearer %s"\n' "$TBHK_TOKEN"
+        printf 'header = "Accept: application/json"\nrequest = "%s"\n' "$tb_hk_method"
+        printf 'output = "%s/key-response.json"\n' "$WORK"
+        if [ -n "$tb_hk_body" ]; then printf 'header = "Content-Type: application/json"\ndata-binary = "@%s"\n' "$tb_hk_body"; fi
+    } > "$WORK/key-curl.conf"
+    if ! curl --config "$WORK/key-curl.conf" --silent --show-error --proto '=https' --connect-timeout 15 --max-time 30 --max-filesize 1048576 --write-out '%{http_code}' > "$WORK/key-http" 2> "$WORK/key-error"; then
+        tb_host_error 'cannot reach the Tailscale API'; return 1
+    fi
+    case $(cat "$WORK/key-http") in 2??) :;; 3??) tb_host_error 'API redirects are refused'; return 1;; *) tb_host_error 'Tailscale API request failed'; return 1;; esac
+    if [ -s "$WORK/key-response.json" ]; then
+        awk -f "$WORK/json.awk" "$WORK/key-response.json" > "$WORK/key-response.tsv" || { tb_host_error 'API returned invalid JSON'; return 1; }
+    else : > "$WORK/key-response.tsv"; fi
+}
+tb_host_key_meta() {
+    {
+        printf '{"auth_key":{"id":"%s","expires":"%s"},' "$TBHK_AUTH_ID" "$TBHK_AUTH_EXPIRES"
+        printf '"api_key":{"id":"%s","expires":"%s"}}\n' "$TBHK_API_ID" "$TBHK_API_EXPIRES"
+    } > "$WORK/keys-meta.json"
+    tb_host_key_write "$WORK/keys-meta.json" "$TBHK_META"
+}
+tb_host_key_write() {
+    tb_hkw_from=$1; tb_hkw_out=$2
+    tb_host_path "$tb_hkw_out" || { tb_host_error 'key output needs an absolute safe path'; return 2; }
+    tb_host_private "$(dirname "$tb_hkw_out")" || return 1
+    [ ! -L "$tb_hkw_out" ] || { tb_host_error 'key output is a link'; return 1; }
+    tb_hkw_tmp=$(mktemp "$(dirname "$tb_hkw_out")/.tailbridge-key.XXXXXXXX") || return 1
+    if cp "$tb_hkw_from" "$tb_hkw_tmp" && chmod 600 "$tb_hkw_tmp" && mv "$tb_hkw_tmp" "$tb_hkw_out"; then return 0; fi
+    rm -f "$tb_hkw_tmp"; return 1
+}
+tb_host_key_load_meta() {
+    TBHK_AUTH_ID=; TBHK_AUTH_EXPIRES=; TBHK_API_ID=; TBHK_API_EXPIRES=
+    [ -f "$TBHK_META" ] || return 0
+    awk -f "$WORK/json.awk" "$TBHK_META" > "$WORK/key-meta.tsv" || { tb_host_error 'key metadata is invalid'; return 1; }
+    TBHK_AUTH_ID=$(tb_host_key_get "$WORK/key-meta.tsv" /auth_key/id) || TBHK_AUTH_ID=
+    TBHK_AUTH_EXPIRES=$(tb_host_key_get "$WORK/key-meta.tsv" /auth_key/expires) || TBHK_AUTH_EXPIRES=
+    TBHK_API_ID=$(tb_host_key_get "$WORK/key-meta.tsv" /api_key/id) || TBHK_API_ID=
+    TBHK_API_EXPIRES=$(tb_host_key_get "$WORK/key-meta.tsv" /api_key/expires) || TBHK_API_EXPIRES=
+    for tb_hkm_id in "$TBHK_AUTH_ID" "$TBHK_API_ID"; do [ -z "$tb_hkm_id" ] || tb_host_key_id "$tb_hkm_id" || return 1; done
+    for tb_hkm_date in "$TBHK_AUTH_EXPIRES" "$TBHK_API_EXPIRES"; do tb_host_key_date "$tb_hkm_date" || return 1; done
+}
+tb_host_key_date() {
+    case $1 in ''|null) return 0;; esac
+    printf '%s\n' "$1" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9:.+-]+Z?)?$'
+}
+tb_host_key_warn() {
+    awk -v today="$(date -u +%Y-%m-%d)" -v auth="$TBHK_AUTH_EXPIRES" -v api="$TBHK_API_EXPIRES" '
+        function day(s,a,y,m,d,n,k) {
+            split(s,a,"-");y=a[1]+0;m=a[2]+0;d=substr(a[3],1,2)+0
+            if(y<1||m<1||m>12||d<1||d>31)return -1
+            y--;n=y*365+int(y/4)-int(y/100)+int(y/400);y++
+            for(k=1;k<m;k++)n+=k==2 ? 28+(y%4==0&&(y%100!=0||y%400==0)) : (k==4||k==6||k==9||k==11 ? 30 : 31)
+            return n+d
+        }
+        function warn(label,s,left) {
+            if(s==""||s=="null")return
+            left=day(s)-day(today)
+            if(left<0)print "WARNING: " label " expired. Replace it."
+            else if(left<=14)print "WARNING: " label " expires within " left " days. Replace it."
+        }
+        BEGIN {warn("auth key",auth);warn("API token",api)}'
+}
+tb_host_key_api_expiry() {
+    case $TBHK_TOKEN in tskey-api-*-*) TBHK_API_ID=${TBHK_TOKEN#tskey-api-}; TBHK_API_ID=${TBHK_API_ID%%-*};; *) return 0;; esac
+    tb_host_key_id "$TBHK_API_ID" || return 1
+    if tb_host_key_api GET "/api/v2/tailnet/-/keys/$TBHK_API_ID"; then
+        TBHK_API_EXPIRES=$(tb_host_key_get "$WORK/key-response.tsv" /expires) || TBHK_API_EXPIRES=
+        tb_host_key_date "$TBHK_API_EXPIRES" || return 1
+    else printf '%s\n' 'tailbridge host: live token expiry is unavailable' >&2; fi
+}
+tb_host_key_devices() {
+    tb_host_key_api GET /api/v2/tailnet/-/devices || return 1
+    awk -F '\t' -v tag="$TBHK_TAG" '
+        $1~/^\/devices\/[0-9]+\/tags\/[0-9]+$/ && $3==tag {split($1,a,"/");matchtag[a[3]]=1}
+        $1~/^\/devices\/[0-9]+\/id$/ {split($1,a,"/");id[a[3]]=$3}
+        $1~/^\/devices\/[0-9]+\/nodeId$/ {split($1,a,"/");node[a[3]]=$3}
+        END {for(i in matchtag)print node[i]!="" ? node[i] : id[i]}' "$WORK/key-response.tsv" > "$WORK/key-devices"
+    while IFS= read -r tb_hkd_id; do tb_host_key_id "$tb_hkd_id" || { tb_host_error 'API returned an invalid device identifier'; return 1; }; done < "$WORK/key-devices"
+}
+tb_host_keys() {
+    TBHK_META=${TS_BRIDGE_META:-$TBH_PREFIX/keys.json}; TBHK_TAG=${BRIDGE_TAG:-tag:cloud-agents}
+    TBHK_TOKEN=${TS_API_KEY:-}; TBHK_TOKEN_FILE=$HOME/.tailscale/TS_API_KEY.txt
+    TBHK_DAYS=90; TBHK_OUT=$TBH_PREFIX/authkey; TBHK_CLIP=0; TBHK_SAVE=0
+    TBHK_YES=0; TBHK_ALL=0; TBHK_DEVICE_FILE=; TBHK_TAG_SET=0; TBHK_COMMAND=
+    while [ "$#" -gt 0 ]; do
+        case $1 in
+            -h|--help) tb_host_key_help; return 0;;
+            mint-key|status|warn|kill) [ -z "$TBHK_COMMAND" ] || return 2; TBHK_COMMAND=$1; shift; continue;;
+            --clipboard) TBHK_CLIP=1; shift; continue;; --save) TBHK_SAVE=1; shift; continue;;
+            --yes) TBHK_YES=1; shift; continue;; --all-tagged) TBHK_ALL=1; shift; continue;;
+        esac
+        [ "$#" -ge 2 ] || return 2
+        case $1 in
+            --meta) TBHK_META=$2;; --tag) TBHK_TAG=$2; TBHK_TAG_SET=1;;
+            --token-file) TBHK_TOKEN_FILE=$2;; --days) TBHK_DAYS=$2;;
+            --out) TBHK_OUT=$2;; --device-file) TBHK_DEVICE_FILE=$2;;
+            *) tb_host_error 'unknown key option'; return 2;;
+        esac
+        shift 2
+    done
+    case $TBHK_TAG in tag:[A-Za-z0-9]*) tb_host_safe "$TBHK_TAG" || return 2;; *) return 2;; esac
+    tb_host_key_load_meta || return 1
+    if [ "$TBHK_COMMAND" = warn ]; then tb_host_key_warn; return 0; fi
+    if [ -z "$TBHK_TOKEN" ] && [ -f "$TBHK_TOKEN_FILE" ]; then TBHK_TOKEN=$(cat "$TBHK_TOKEN_FILE") || return 1; fi
+    case $TBHK_COMMAND in
+        mint-key)
+            case $TBHK_DAYS in ''|*[!0-9]*) return 2;; esac
+            [ "$TBHK_DAYS" -ge 1 ] && [ "$TBHK_DAYS" -le 90 ] || return 2
+            printf '{"description":"tailbridge sessions","expirySeconds":%s,"capabilities":{"devices":{"create":{"reusable":true,"ephemeral":true,"preauthorized":true,"tags":["%s"]}}}}\n' "$((TBHK_DAYS * 86400))" "$TBHK_TAG" > "$WORK/key-request.json"
+            tb_host_key_api POST /api/v2/tailnet/-/keys "$WORK/key-request.json" || return 1
+            tb_hkm_key=$(tb_host_key_get "$WORK/key-response.tsv" /key) || return 1
+            tb_host_key_id "$tb_hkm_key" || return 1
+            printf '%s\n' "$tb_hkm_key" > "$WORK/minted-key"
+            tb_host_key_write "$WORK/minted-key" "$TBHK_OUT" || return 1
+            TBHK_AUTH_ID=$(tb_host_key_get "$WORK/key-response.tsv" /id) || return 1
+            TBHK_AUTH_EXPIRES=$(tb_host_key_get "$WORK/key-response.tsv" /expires) || return 1
+            tb_host_key_id "$TBHK_AUTH_ID" && tb_host_key_date "$TBHK_AUTH_EXPIRES" || return 1
+            tb_host_key_api_expiry || return 1
+            tb_host_key_meta || return 1
+            if [ "$TBHK_CLIP" -eq 1 ]; then
+                tb_hkm_clip=0
+                for tb_hkm_tool in clip.exe pbcopy wl-copy; do
+                    if command -v "$tb_hkm_tool" >/dev/null 2>&1 && "$tb_hkm_tool" < "$WORK/minted-key"; then tb_hkm_clip=1; break; fi
+                done
+                if [ "$tb_hkm_clip" -eq 0 ] && command -v xclip >/dev/null 2>&1 && xclip -selection clipboard < "$WORK/minted-key"; then tb_hkm_clip=1; fi
+                [ "$tb_hkm_clip" -eq 1 ] || printf '%s\n' 'warn clipboard: unavailable; the private key file is retained' >&2
+            fi
+            printf '%s\n' 'Auth key saved to the selected private output file.';;
+        status)
+            printf 'Auth key expiry: %s\nAPI token expiry: %s\n' "${TBHK_AUTH_EXPIRES:-unknown}" "${TBHK_API_EXPIRES:-unknown}"
+            if [ -n "$TBHK_TOKEN" ]; then
+                tb_host_key_api_expiry || return 1
+                tb_host_key_devices || return 1
+                printf 'Tagged devices: %s\n' "$(wc -l < "$WORK/key-devices" | tr -d ' ')"
+                [ "$TBHK_SAVE" -eq 0 ] || tb_host_key_meta || return 1
+            else printf '%s\n' 'No API token here. Live checks are skipped.'; fi
+            tb_host_key_warn;;
+        kill)
+            tb_host_key_devices || return 1
+            printf 'Tagged devices: %s\n' "$(wc -l < "$WORK/key-devices" | tr -d ' ')"
+            [ "$TBHK_YES" -eq 1 ] || { printf '%s\n' 'No device was deleted. Select --device-file, or --all-tagged with --tag, and --yes.'; return 0; }
+            if [ "$TBHK_ALL" -eq 1 ]; then
+                [ "$TBHK_TAG_SET" -eq 1 ] && [ -z "$TBHK_DEVICE_FILE" ] || return 2
+                cp "$WORK/key-devices" "$WORK/key-selected"
+            else
+                [ -n "$TBHK_DEVICE_FILE" ] || return 2
+                tb_hkk_device=$(cat "$TBHK_DEVICE_FILE") || return 1
+                tb_host_key_id "$tb_hkk_device" || return 2
+                grep -qxF "$tb_hkk_device" "$WORK/key-devices" || { tb_host_error 'selected device does not have the selected tag'; return 2; }
+                printf '%s\n' "$tb_hkk_device" > "$WORK/key-selected"
+            fi
+            tb_hkk_failed=0; tb_hkk_count=0
+            while IFS= read -r tb_hkk_device; do
+                if tb_host_key_api DELETE "/api/v2/device/$tb_hkk_device"; then tb_hkk_count=$((tb_hkk_count + 1)); else tb_hkk_failed=1; fi
+            done < "$WORK/key-selected"
+            printf 'Deleted devices: %s\n' "$tb_hkk_count"; return "$tb_hkk_failed";;
+        *) tb_host_key_help; return 2;;
+    esac
+}
+
+# shellcheck shell=sh
+# Keep transport changes local to one selected command.
+tb_host_proxy_address() {
+    printf '%s\n' "$1" | awk '
+        /^\[[0-9A-Fa-f:]+\]:[0-9]+$/ {n=split($0,a,":");p=a[n];ok=1}
+        /^[A-Za-z0-9_.-]+:[0-9]+$/ {split($0,a,":");p=a[2];ok=1}
+        END {exit !(ok && p>=1 && p<=65535)}'
+}
+tb_host_connect() {
+    [ "$#" -eq 3 ] || { tb_host_error 'http-connect needs proxy, host and port'; return 2; }
+    tb_host_proxy_address "$1" && tb_host_safe "$2" || { tb_host_error 'invalid CONNECT destination'; return 2; }
+    case $2 in -*|*@*|*%*) return 2;; esac
+    case $3 in ''|*[!0-9]*) return 2;; esac
+    [ "$3" -ge 1 ] && [ "$3" -le 65535 ] || return 2
+    if command -v ncat >/dev/null 2>&1; then ncat --proxy "$1" --proxy-type http "$2" "$3"; return $?; fi
+    if command -v nc >/dev/null 2>&1 && nc -h 2>&1 | grep -q 'proxy_protocol'; then
+        nc -X connect -x "$1" "$2" "$3"; return $?
+    fi
+    if command -v python3 >/dev/null 2>&1; then
+        python3 -c '
+import os, select, socket, sys
+def write_all(fd, data):
+    while data:
+        n = os.write(fd, data)
+        if n == 0: raise OSError("closed output")
+        data = data[n:]
+try:
+    proxy, host, port = sys.argv[1:]
+    phost, _, pport = proxy.rpartition(":")
+    if phost.startswith("[") and phost.endswith("]"): phost = phost[1:-1]
+    target = ("[" + host + "]" if ":" in host else host) + ":" + port
+    with socket.create_connection((phost, int(pport)), timeout=30) as sock:
+        sock.sendall(("CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\n\r\n").encode("ascii"))
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            chunk = sock.recv(4096)
+            if not chunk: raise OSError("closed proxy")
+            buf += chunk
+            if len(buf) > 65536: raise OSError("long proxy response")
+        head, _, rest = buf.partition(b"\r\n\r\n")
+        fields = head.split(b"\r\n", 1)[0].split()
+        if len(fields) < 2 or fields[1] != b"200": raise OSError("refused proxy")
+        sock.settimeout(None)
+        if rest: write_all(1, rest)
+        stdin_open = True
+        while True:
+            ready, _, _ = select.select([sock] + ([0] if stdin_open else []), [], [])
+            if sock in ready:
+                chunk = sock.recv(65536)
+                if not chunk: break
+                write_all(1, chunk)
+            if stdin_open and 0 in ready:
+                chunk = os.read(0, 65536)
+                if chunk: sock.sendall(chunk)
+                else:
+                    stdin_open = False
+                    try: sock.shutdown(socket.SHUT_WR)
+                    except OSError: pass
+except (OSError, ValueError):
+    print("tailbridge host: CONNECT transport failed", file=sys.stderr)
+    sys.exit(1)
+' "$1" "$2" "$3"
+        return $?
+    fi
+    tb_host_error 'CONNECT needs ncat, OpenBSD nc, or optional Python 3'; return 1
+}
+tb_host_script() {
+    tb_hs_kind=$1; shift
+    case ${1:-} in -h|--help) tb_host_help; return 0;; esac
+    [ "$#" -gt 0 ] || return 2
+    case $1 in
+        -f) [ "$#" -eq 2 ] || return 2; cat "$2" > "$WORK/code" || return 2;;
+        -) [ "$#" -eq 1 ] || return 2; cat > "$WORK/code" || return 2;;
+        *) printf '%s\n' "$*" > "$WORK/code";;
+    esac
+    [ -s "$WORK/code" ] || return 2
+    if [ "$tb_hs_kind" = sh ]; then
+        "$TBH_SSH" -F "$TBH_CONFIG" host 'if command -v bash >/dev/null 2>&1; then exec bash -s; else exec sh -s; fi' < "$WORK/code"
+        return $?
+    fi
+    command -v base64 >/dev/null 2>&1 || { tb_host_error 'PowerShell transfer needs base64'; return 1; }
+    { printf '%s\n' "\$ProgressPreference='SilentlyContinue'"; cat "$WORK/code"; } | base64 | tr -d '\r\n' > "$WORK/code.b64"
+    tb_hs_b64=$(cat "$WORK/code.b64")
+    tb_hs_iex="iex ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$tb_hs_b64')))"
+    # FIFO readers keep output live and preserve the SSH status on POSIX shells.
+    printf '%s\n' "$tb_hs_iex" > "$WORK/ps-command"
+    mkfifo "$WORK/stdout" "$WORK/stderr" || return 1
+    tb_host_filter < "$WORK/stdout" & TBH_OUT_PID=$!
+    tb_host_filter < "$WORK/stderr" >&2 & TBH_ERR_PID=$!
+    "$TBH_SSH" -F "$TBH_CONFIG" host '& ([Diagnostics.Process]::GetCurrentProcess().Path) -NoProfile -NonInteractive -Command -; exit $LASTEXITCODE' < "$WORK/ps-command" > "$WORK/stdout" 2> "$WORK/stderr" & TBH_SSH_PID=$!
+    if wait "$TBH_SSH_PID"; then tb_hs_rc=0; else tb_hs_rc=$?; fi
+    TBH_SSH_PID=
+    wait "$TBH_OUT_PID" || :; TBH_OUT_PID=
+    wait "$TBH_ERR_PID" || :; TBH_ERR_PID=
+    return "$tb_hs_rc"
+}
+tb_host_filter() {
+    if command -v stdbuf >/dev/null 2>&1; then exec stdbuf -o0 tr -d '\r'
+    else exec tr -d '\r'; fi
+}
+tb_host_curl() {
+    [ "$#" -gt 0 ] || return 2
+    if [ "$TBH_TRANSPORT" = platform ]; then
+        if [ -n "$TBH_PROXY" ]; then curl --noproxy '' --proxytunnel --proxy "http://$TBH_PROXY" "$@"
+        else curl "$@"; fi
+        return $?
+    fi
+    tb_hc_proxy=${BRIDGE_HTTP_PROXY:-http://${BRIDGE_HTTP_ADDR:-127.0.0.1:1056}}
+    case $tb_hc_proxy in http://127.0.0.1:*|http://localhost:*|'http://[::1]:'*) :;; *) tb_host_error 'own-node HTTP proxy must listen on loopback'; return 2;; esac
+    # A failed TCP connection has no application side effect. Other failures do not retry.
+    if curl --connect-timeout 3 --noproxy '' --proxy "$tb_hc_proxy" "$@"; then return 0; else tb_hc_rc=$?; fi
+    [ "$tb_hc_rc" -eq 7 ] || return "$tb_hc_rc"
+    tb_hc_podnet=${TAILBRIDGE_PODNET_BIN:-podnet}
+    [ ! -x "$TBH_PREFIX/node/bin/podnet" ] || tb_hc_podnet=$TBH_PREFIX/node/bin/podnet
+    if command -v "$tb_hc_podnet" >/dev/null 2>&1 && [ -n "$TBH_SOCKET" ]; then
+        "$tb_hc_podnet" pod -x "tailscale:$TBH_SOCKET" -- curl --noproxy '*' "$@"; return $?
+    fi
+    tb_host_error 'no private HTTP proxy or podnet fallback'; return 7
+}
+tb_host_mount_ok() {
+    command -v mountpoint >/dev/null 2>&1 && tb_host_bounded 5 mountpoint -q "$TBH_MOUNT_DIR" && tb_host_bounded 5 ls "$TBH_MOUNT_DIR" >/dev/null 2>&1
+}
+tb_host_unmount() {
+    [ -n "$TBH_MOUNT_DIR" ] || { tb_host_error 'no selected mount point'; return 2; }
+    tb_host_path "$TBH_MOUNT_DIR" && tb_host_ancestors "$TBH_MOUNT_DIR" || { tb_host_error 'unsafe selected mount point'; return 2; }
+    if command -v fusermount3 >/dev/null 2>&1; then tb_host_bounded 10 fusermount3 -uz "$TBH_MOUNT_DIR"
+    elif command -v fusermount >/dev/null 2>&1; then tb_host_bounded 10 fusermount -uz "$TBH_MOUNT_DIR"
+    else tb_host_bounded 10 umount "$TBH_MOUNT_DIR"; fi
+}
+tb_host_mount() {
+    [ -n "$TBH_MOUNT_PATH" ] || { tb_host_error 'select --mount-path in host setup'; return 2; }
+    [ -n "$TBH_MOUNT_DIR" ] || { TBH_MOUNT_DIR=$TBH_PREFIX/mount; tb_host_save || return 1; }
+    tb_host_path "$TBH_MOUNT_DIR" || { tb_host_error 'unsafe mount point'; return 2; }
+    command -v sshfs >/dev/null 2>&1 || { tb_host_error 'sshfs is missing; use SFTP with the private SSH config'; return 1; }
+    tb_host_mount_ok && return 0
+    if awk -v m="$TBH_MOUNT_DIR" '$2==m{f=1}END{exit !f}' /proc/mounts 2>/dev/null; then tb_host_unmount || return 1; fi
+    mkdir -p "$TBH_MOUNT_DIR" || return 1
+    tb_host_bounded 30 sshfs -F "$TBH_CONFIG" -o "ro,reconnect,BatchMode=yes,ConnectTimeout=20,ssh_command=$TBH_SSH" "host:$TBH_MOUNT_PATH" "$TBH_MOUNT_DIR" < /dev/null
+}
+tb_host_doctor() {
+    [ "$#" -eq 0 ] || return 2
+    tb_hd_failed=0
+    if [ "$TBH_TRANSPORT" = own ]; then
+        if tb_host_bounded 15 "$TBH_TS" "--socket=$TBH_SOCKET" status --json > "$WORK/check.json" 2>/dev/null && awk -f "$WORK/json.awk" "$WORK/check.json" > "$WORK/check.tsv"; then
+            if [ "$(awk -F '\t' '$1=="/BackendState"{print $3}' "$WORK/check.tsv")" = Running ]; then printf '%s\n' 'ok node: running'
+            else printf '%s\n' 'FAIL node: not connected'; tb_hd_failed=1; fi
+        else printf '%s\n' 'FAIL node: cannot read private status'; tb_hd_failed=1; fi
+        if tb_host_bounded 15 "$TBH_TS" "--socket=$TBH_SOCKET" ping --until-direct=false -c 1 --timeout=10s "$TBH_TARGET" > "$WORK/ping" 2>/dev/null; then
+            if grep -q ' via DERP(' "$WORK/ping"; then printf '%s\n' 'ok path: DERP relay'; else printf '%s\n' 'ok path: peer reachable'; fi
+        else printf '%s\n' 'FAIL path: peer not reachable'; tb_hd_failed=1; fi
+    else printf '%s\n' 'skip node: platform transport'; fi
+    tb_hd_start=$(date +%s)
+    if tb_host_bounded 25 "$TBH_SSH" -F "$TBH_CONFIG" -o BatchMode=yes host exit < /dev/null > "$WORK/login.out" 2> "$WORK/login.err"; then
+        printf 'ok ssh: login in %s seconds\n' "$(( $(date +%s) - tb_hd_start ))"
+    else printf '%s\n' 'FAIL ssh: check server, account, host key and tailnet rule'; tb_hd_failed=1; fi
+    if [ -f "$TBH_PREFIX/known_hosts" ] && grep -q ' ssh-mldsa' "$TBH_PREFIX/known_hosts" && [ "$TBH_TRANSPORT" = own ]; then
+        tb_host_bounded 8 "$TBH_TS" "--socket=$TBH_SOCKET" nc "$TBH_TARGET" 22 < /dev/null > "$WORK/banner" 2>/dev/null || :
+        "$TBH_SSH" -V < /dev/null > "$WORK/client-version" 2>&1 || :
+        tb_hd_server=$(sed -nE 's/.*OpenSSH_(for_Windows_)?([0-9]+\.[0-9]+).*/\2/p' "$WORK/banner" | head -n1)
+        tb_hd_client=$(sed -nE 's/.*OpenSSH_(for_Windows_)?([0-9]+\.[0-9]+).*/\2/p' "$WORK/client-version" | head -n1)
+        if [ -n "$tb_hd_server" ] && [ -n "$tb_hd_client" ] && [ "$tb_hd_server" != "$tb_hd_client" ]; then printf '%s\n' 'warn ssh-version: ML-DSA client and server versions differ'; fi
+    fi
+    if [ -n "${BRIDGE_LAN_URL:-}" ]; then
+        if tb_host_curl --silent --output /dev/null --fail --max-time 10 "$BRIDGE_LAN_URL"; then printf '%s\n' 'ok lan: selected service reachable'
+        else printf '%s\n' 'FAIL lan: check approved subnet route and service rule'; tb_hd_failed=1; fi
+    fi
+    if [ -n "$TBH_MOUNT_PATH" ] && [ "${BRIDGE_MOUNT:-1}" != 0 ]; then
+        if tb_host_mount_ok; then printf '%s\n' 'ok mount: readable'; else printf '%s\n' 'warn mount: absent or stale; use host mount'; fi
+    fi
+    if [ -n "${TAILBRIDGE_INTERNET_CHECK_URL:-}" ]; then
+        if curl --silent --output /dev/null --fail --max-time 10 "$TAILBRIDGE_INTERNET_CHECK_URL"; then printf '%s\n' 'ok internet: original application transport'
+        else printf '%s\n' 'warn internet: selected endpoint unavailable'; fi
+    fi
+    if command -v podnet >/dev/null 2>&1; then printf '%s\n' 'info podnet: available'; else printf '%s\n' 'skip podnet: optional'; fi
+    return "$tb_hd_failed"
+}
+
+# shellcheck shell=sh
+# Pin the remote server before any script or mount operation.
+tb_host_public_key() {
+    awk 'NF>=2 && $1 ~ /^(ssh-|ecdsa-sha2-|sk-)/ && $2 ~ /^[A-Za-z0-9+\/=]+$/ {if (++n>1) exit 1; print $1 " " $2} END {if(n!=1) exit 1}' "$1"
+}
+tb_host_pq() {
+    "$TBH_SSH" -Q kex 2>/dev/null | tr -d '\r' > "$WORK/kex"
+    tb_hp_result=
+    for tb_hp_alg in mlkem768x25519-sha256 sntrup761x25519-sha512 sntrup761x25519-sha512@openssh.com; do
+        if grep -qxF "$tb_hp_alg" "$WORK/kex"; then tb_hp_result=${tb_hp_result:+$tb_hp_result,}$tb_hp_alg; fi
+    done
+    printf '%s' "$tb_hp_result"
+}
+tb_host_peer_keys() {
+    "$TBH_TS" "--socket=$TBH_SOCKET" status --json > "$WORK/status.json" 2>/dev/null || return 1
+    awk -f "$WORK/json.awk" "$WORK/status.json" > "$WORK/status.tsv" || return 1
+    awk -F '\t' -v ip="$TBH_TARGET" '
+        $1~/^\/Peer\/[^/]+\/TailscaleIPs\/[0-9]+$/ && $3==ip {split($1,a,"/");peer[a[3]]=1}
+        $1~/^\/Peer\/[^/]+\/sshHostKeys\/[0-9]+$/ {split($1,a,"/");keys[a[3]]=keys[a[3]] $3 "\n"}
+        END {for(p in peer)printf "%s", keys[p]}' "$WORK/status.tsv"
+}
+tb_host_setup() {
+    if [ "${tb_hd_command:-setup}" = up ] && [ "${BRIDGE_MODE:-on}" != on ]; then
+        printf '%s\n' 'tailbridge host: disabled by BRIDGE_MODE'; return 0
+    fi
+    tb_host_parse "$@" || { tb_hs_rc=$?; [ "$tb_hs_rc" -eq 3 ] && return 0; return "$tb_hs_rc"; }
+    tb_host_path "$TBH_PREFIX" || { tb_host_error 'prefix must be an absolute safe path'; return 2; }
+    tb_host_safe "$TBH_TARGET" && tb_host_safe "$TBH_USER" || { tb_host_error 'select a valid target and user'; return 2; }
+    case $TBH_TARGET$TBH_USER in -*|*%*|*@*) tb_host_error 'invalid host or user'; return 2;; esac
+    case $TBH_TRANSPORT in own|platform) :;; *) tb_host_error 'invalid transport'; return 2;; esac
+    case $TBH_AUTH in key|tailscale) :;; *) tb_host_error 'invalid SSH authentication'; return 2;; esac
+    case $TBH_HEALTH:$TBH_ACCEPT_ROUTES in 0:false|0:true|1:false|1:true) :;; *) tb_host_error 'invalid health or route setting'; return 2;; esac
+    for tb_hs_bin in "$TBH_SSH" "$TBH_TS"; do
+        tb_host_safe "$tb_hs_bin" || tb_host_path "$tb_hs_bin" || { tb_host_error 'unsafe client path'; return 2; }
+        case $tb_hs_bin in -*) return 2;; esac
+    done
+    command -v "$TBH_SSH" >/dev/null 2>&1 || { tb_host_error 'OpenSSH client is missing; use host install-ssh'; return 1; }
+    tb_host_private "$TBH_PREFIX" || return 1
+    if [ "$TBH_TRANSPORT" = own ]; then
+        [ -n "$TBH_SOCKET" ] || TBH_SOCKET=$TBH_PREFIX/node/run/ts.sock
+        tb_host_path "$TBH_SOCKET" || { tb_host_error 'unsafe socket path'; return 2; }
+        [ ! -x "$TBH_PREFIX/node/bin/tailscale" ] || TBH_TS=$TBH_PREFIX/node/bin/tailscale
+        if [ ! -S "$TBH_SOCKET" ] && [ -f "$TBH_PREFIX/node/config.sh" ] && [ -x "$TBH_PREFIX/node/bin/cloud-agent" ]; then
+            "$TBH_PREFIX/node/bin/cloud-agent" start > "$WORK/node-start.out" 2> "$WORK/node-start.err" || { tb_host_error 'cannot start the selected private node'; return 1; }
+        fi
+        command -v "$TBH_TS" >/dev/null 2>&1 || { tb_host_error 'Tailscale is missing; use cloud install first'; return 1; }
+        if [ -n "$TBH_AUTHKEY" ] || [ -n "${BRIDGE_TS_AUTHKEY:-}" ]; then
+            if [ -n "$TBH_AUTHKEY" ]; then cat "$TBH_AUTHKEY" > "$WORK/authkey" || return 1
+            else printf '%s' "$BRIDGE_TS_AUTHKEY" > "$WORK/authkey"; fi
+            case $TBH_TAG in tag:[A-Za-z0-9]* ) :;; *) tb_host_error 'invalid enrollment tag'; return 2;; esac
+            tb_host_safe "$TBH_TAG" || return 2
+            set -- up "--auth-key=file:$WORK/authkey" "--advertise-tags=$TBH_TAG" --accept-dns=false "--accept-routes=$TBH_ACCEPT_ROUTES" --timeout=90s
+            if [ -f "$TBH_PREFIX/stock.hostname" ] && [ "$TBH_SOCKET" = "$TBH_PREFIX/stock.sock" ]; then
+                tb_hs_hostname=$(cat "$TBH_PREFIX/stock.hostname")
+                tb_host_safe "$tb_hs_hostname" || return 1
+                set -- "$@" "--hostname=$tb_hs_hostname"
+            fi
+            if ! "$TBH_TS" "--socket=$TBH_SOCKET" "$@" > "$WORK/up.out" 2> "$WORK/up.err"; then
+                tb_host_error 'node enrollment failed; check the private node status'; return 1
+            fi
+            rm -f "$WORK/authkey"
+        fi
+    else
+        [ -z "$TBH_AUTHKEY${BRIDGE_TS_AUTHKEY:-}" ] || { tb_host_error 'platform transport does not enroll a private node'; return 2; }
+        TBH_SOCKET=
+    fi
+    if [ -n "$TBH_PROXY" ]; then
+        [ "$TBH_TRANSPORT" = platform ] || { tb_host_error 'CONNECT proxy requires platform transport'; return 2; }
+        tb_host_proxy_address "$TBH_PROXY" || { tb_host_error 'invalid CONNECT proxy'; return 2; }
+    fi
+    : > "$WORK/known_hosts"
+    if [ -n "$TBH_HOSTKEY" ]; then
+        tb_hs_hostkey=$(tb_host_public_key "$TBH_HOSTKEY") || { tb_host_error 'host key file is invalid'; return 2; }
+        printf '%s %s\n' "$TBH_TARGET" "$tb_hs_hostkey" > "$WORK/known_hosts"
+    elif [ -n "${BRIDGE_SSH_HOSTKEY:-}" ]; then
+        printf '%s\n' "$BRIDGE_SSH_HOSTKEY" > "$WORK/public-key"
+        tb_hs_hostkey=$(tb_host_public_key "$WORK/public-key") || { tb_host_error 'BRIDGE_SSH_HOSTKEY is invalid'; return 2; }
+        printf '%s %s\n' "$TBH_TARGET" "$tb_hs_hostkey" > "$WORK/known_hosts"
+    elif [ "$TBH_AUTH" = tailscale ] && [ "$TBH_TRANSPORT" = own ]; then
+        tb_host_peer_keys > "$WORK/peer-keys" || :
+        while IFS= read -r tb_hs_k; do
+            [ -z "$tb_hs_k" ] || printf '%s %s\n' "$TBH_TARGET" "$tb_hs_k"
+        done < "$WORK/peer-keys" > "$WORK/known_hosts"
+    fi
+    tb_hs_strict=yes
+    if [ ! -s "$WORK/known_hosts" ]; then
+        [ "$TBH_AUTH" = tailscale ] && [ "$TBH_TOFU" -eq 1 ] || { tb_host_error 'supply a trusted host key or explicit first-use consent'; return 2; }
+        tb_hs_strict=accept-new
+        [ ! -f "$TBH_PREFIX/known_hosts" ] || cp "$TBH_PREFIX/known_hosts" "$WORK/known_hosts"
+    fi
+    tb_hs_kex=$(tb_host_pq)
+    if [ "$TBH_AUTH" = key ]; then
+        if [ -n "$TBH_KEY" ]; then cp "$TBH_KEY" "$WORK/ssh_key" || return 1
+        elif [ -n "${BRIDGE_SSH_KEY_B64:-}" ]; then
+            printf '%s' "$BRIDGE_SSH_KEY_B64" | base64 -d > "$WORK/ssh_key" 2>/dev/null || { tb_host_error 'invalid encoded SSH key'; return 2; }
+        else tb_host_error 'key authentication requires a private key file'; return 2; fi
+        tb_hs_keygen=$(dirname "$TBH_SSH")/ssh-keygen
+        [ -x "$tb_hs_keygen" ] || tb_hs_keygen=ssh-keygen
+        "$tb_hs_keygen" -y -P '' -f "$WORK/ssh_key" > "$WORK/user-key" 2>/dev/null || { tb_host_error 'private SSH key is invalid or encrypted'; return 2; }
+        if [ "$TBH_PQ" -eq 1 ] && [ -z "$tb_hs_kex" ]; then tb_host_error 'SSH client has no supported post-quantum key exchange'; return 1; fi
+        tb_hs_alg=$(awk 'NR==1{print $2}' "$WORK/known_hosts")
+        "$TBH_SSH" -Q key 2>/dev/null | tr -d '\r' | grep -qxF "$tb_hs_alg" || { tb_host_error 'SSH client does not support the host key type'; return 1; }
+    fi
+    {
+        printf 'Host host\n    HostName %s\n    User %s\n' "$TBH_TARGET" "$TBH_USER"
+        printf '    BatchMode yes\n    IdentitiesOnly yes\n    ConnectTimeout 20\n'
+        printf '    UserKnownHostsFile %s/known_hosts\n    StrictHostKeyChecking %s\n' "$TBH_PREFIX" "$tb_hs_strict"
+        if [ "$TBH_AUTH" = key ]; then
+            printf '    IdentityFile %s/ssh_key\n    HostKeyAlgorithms %s\n' "$TBH_PREFIX" "$tb_hs_alg"
+            tb_hs_user_alg=$(awk 'NR==1{print $1}' "$WORK/user-key")
+            [ "$tb_hs_user_alg" = ssh-rsa ] || printf '    PubkeyAcceptedAlgorithms %s\n' "$tb_hs_user_alg"
+        else printf '    PubkeyAuthentication no\n'; fi
+        if [ -n "$tb_hs_kex" ]; then
+            [ "$TBH_AUTH" = key ] || tb_hs_kex=^$tb_hs_kex
+            printf '    KexAlgorithms %s\n' "$tb_hs_kex"
+        fi
+        printf '    ServerAliveInterval 30\n    ControlMaster auto\n    ControlPath %s/cm-%%C\n    ControlPersist 10m\n' "$TBH_PREFIX"
+        if [ "$TBH_TRANSPORT" = own ]; then
+            printf '    ProxyCommand '; tb_host_quote "$TBH_TS"; printf ' '; tb_host_quote "--socket=$TBH_SOCKET"; printf ' nc %%h %%p\n'
+        elif [ -n "$TBH_PROXY" ]; then
+            printf '    ProxyCommand sh '; tb_host_quote "$0"; printf ' host http-connect '; tb_host_quote "$TBH_PROXY"; printf ' %%h %%p\n'
+        fi
+    } > "$WORK/ssh_config"
+    "$TBH_SSH" -G -F "$WORK/ssh_config" host >/dev/null 2>&1 || { tb_host_error 'SSH client rejected the generated configuration'; return 1; }
+    for tb_hs_f in known_hosts ssh_config; do cp "$WORK/$tb_hs_f" "$TBH_PREFIX/$tb_hs_f.new" && mv "$TBH_PREFIX/$tb_hs_f.new" "$TBH_PREFIX/$tb_hs_f" || return 1; done
+    if [ "$TBH_AUTH" = key ]; then cp "$WORK/ssh_key" "$TBH_PREFIX/ssh_key.new" && mv "$TBH_PREFIX/ssh_key.new" "$TBH_PREFIX/ssh_key" || return 1
+    else rm -f "$TBH_PREFIX/ssh_key"; fi
+    tb_host_save || return 1
+    # shellcheck disable=SC2034
+    TBH_CONFIG=$TBH_PREFIX/ssh_config
+    tb_host_env > "$TBH_PREFIX/env"
+    for tb_hs_f in "${BRIDGE_ENV_FILE:-}" "${CLAUDE_ENV_FILE:-}"; do
+        [ -n "$tb_hs_f" ] || continue
+        while IFS= read -r tb_hs_line; do grep -qxF "$tb_hs_line" "$tb_hs_f" 2>/dev/null || printf '%s\n' "$tb_hs_line" >> "$tb_hs_f"; done < "$TBH_PREFIX/env"
+    done
+    [ "$TBH_HEALTH" -eq 0 ] || tb_host_doctor || return 1
+    if [ -n "$TBH_MOUNT_PATH" ] && [ "${BRIDGE_MOUNT:-1}" != 0 ]; then tb_host_mount || return 1; fi
+    printf '%s\n' 'tailbridge host: configured the selected host'
+}
+
 # SPDX-License-Identifier: 0BSD
 # The default command keeps the standalone cloud installer interface.
 case ${1:-} in cloud|agent) shift;; esac
