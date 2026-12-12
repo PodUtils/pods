@@ -207,8 +207,8 @@ Windows SSH server.
 
 Key mode requires a supported post-quantum key exchange by default.
 Setup queries the client's supported algorithms. It does not put unknown
-algorithms in the SSH configuration. `--no-pq` explicitly permits the
-client defaults when the client has no supported post-quantum exchange.
+algorithms in the SSH configuration. With `--no-pq`, the client prefers
+post-quantum exchange but permits classical exchange.
 Post-quantum exchange does not imply a post-quantum host or user key.
 ML-DSA key support must match at both ends. Compare client and server
 OpenSSH versions when a supported key type still fails.

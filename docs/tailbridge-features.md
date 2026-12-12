@@ -30,7 +30,7 @@ binaries and state. Neither uses `pods.lock`.
 | Client key-algorithm detection | Query `ssh -Q key` before key-mode setup. |
 | User-key algorithm selection | Query the private key's public type; keep RSA negotiation defaults. |
 | Supported PQ algorithm selection | Query `ssh -Q kex`; intersect preferred PQ algorithms. |
-| PQ-only key-mode exchange | Default in key mode; explicit `--no-pq` permits client defaults. |
+| PQ-only key-mode exchange | Key mode requires PQ by default. `--no-pq` keeps the PQ preference and permits classical exchange. |
 | PQ preference with Tailscale SSH | Prefix the supported list to the client defaults. |
 | ML-DSA version compatibility | Version check in `host doctor`; client/server guidance in the manual. |
 | SSH port | `--port PORT` selects a TCP port from 1 to 65535. The default is 22. |
