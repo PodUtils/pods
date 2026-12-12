@@ -19,11 +19,39 @@ tb_host_peer_keys() {
         $1~/^\/Peer\/[^/]+\/sshHostKeys\/[0-9]+$/ {split($1,a,"/");keys[a[3]]=keys[a[3]] $3 "\n"}
         END {for(p in peer)printf "%s", keys[p]}' "$WORK/status.tsv"
 }
+# Probe only local sockets. Never retry a remote command.
+tb_host_mux() {
+    [ "$TBH_MUX" = 1 ] || return 1
+    # %C separates users and ports. A fresh name isolates each setup and its pins.
+    tb_hm_base=$TBH_PREFIX/${WORK##*.}
+    tb_hm_socket=$tb_hm_base.0000000000000000000000000000000000000000
+    # OpenSSH also appends a dot and twelve random characters while binding.
+    [ "${#tb_hm_socket}" -le 90 ] || return 1
+    if command -v python3 >/dev/null 2>&1; then
+        python3 -I -S -c '
+import os, socket, sys
+name = sys.argv[1]
+with socket.socket(socket.AF_UNIX) as listener, socket.socket(socket.AF_UNIX) as client:
+    listener.bind(name)
+    try:
+        listener.listen(1)
+        client.connect(name)
+    finally:
+        os.unlink(name)
+' "$tb_hm_socket" </dev/null >/dev/null 2>&1 || return 1
+    else
+        # On minimal hosts, check for the expected error from a missing socket.
+        LC_ALL=C "$TBH_SSH" -O check -S "$tb_hm_socket" -F /dev/null host </dev/null >/dev/null 2>"$WORK/mux.err" || :
+        grep -qF "($tb_hm_socket): No such file or directory" "$WORK/mux.err" || return 1
+    fi
+    printf '    ControlMaster auto\n    ControlPath %s.%%C\n    ControlPersist 10m\n' "$tb_hm_base"
+}
 tb_host_setup() {
     if [ "${tb_hd_command:-setup}" = up ] && [ "${BRIDGE_MODE:-on}" != on ]; then
         printf '%s\n' 'tailbridge host: disabled by BRIDGE_MODE'; return 0
     fi
     tb_host_parse "$@" || { tb_hs_rc=$?; [ "$tb_hs_rc" -eq 3 ] && return 0; return "$tb_hs_rc"; }
+    tb_host_options || return $?
     tb_host_path "$TBH_PREFIX" || { tb_host_error 'prefix must be an absolute safe path'; return 2; }
     tb_host_safe "$TBH_TARGET" && tb_host_safe "$TBH_USER" || { tb_host_error 'select a valid target and user'; return 2; }
     case $TBH_TARGET$TBH_USER in -*|*%*|*@*) tb_host_error 'invalid host or user'; return 2;; esac
@@ -68,25 +96,37 @@ tb_host_setup() {
         [ "$TBH_TRANSPORT" = platform ] || { tb_host_error 'CONNECT proxy requires platform transport'; return 2; }
         tb_host_proxy_address "$TBH_PROXY" || { tb_host_error 'invalid CONNECT proxy'; return 2; }
     fi
-    : > "$WORK/known_hosts"
+    tb_hs_endpoint=$TBH_TARGET
+    [ "$TBH_PORT" = 22 ] || tb_hs_endpoint=[$TBH_TARGET]:$TBH_PORT
+    : > "$WORK/known_hosts" || return 1
+    if [ "$TBH_AUTH" = tailscale ] && [ "$TBH_TOFU" = 1 ]; then
+        tb_hs_pins=$TBH_PREFIX/known_hosts
+        if [ -e "$tb_hs_pins" ] || [ -L "$tb_hs_pins" ]; then
+            [ -f "$tb_hs_pins" ] && [ ! -L "$tb_hs_pins" ] && cp "$tb_hs_pins" "$WORK/previous" || {
+                tb_host_error 'cannot read previous host pins'; return 1
+            }
+        fi
+    fi
     if [ -n "$TBH_HOSTKEY" ]; then
         tb_hs_hostkey=$(tb_host_public_key "$TBH_HOSTKEY") || { tb_host_error 'host key file is invalid'; return 2; }
-        printf '%s %s\n' "$TBH_TARGET" "$tb_hs_hostkey" > "$WORK/known_hosts"
+        printf '%s %s\n' "$tb_hs_endpoint" "$tb_hs_hostkey" > "$WORK/known_hosts"
     elif [ -n "${BRIDGE_SSH_HOSTKEY:-}" ]; then
         printf '%s\n' "$BRIDGE_SSH_HOSTKEY" > "$WORK/public-key"
         tb_hs_hostkey=$(tb_host_public_key "$WORK/public-key") || { tb_host_error 'BRIDGE_SSH_HOSTKEY is invalid'; return 2; }
-        printf '%s %s\n' "$TBH_TARGET" "$tb_hs_hostkey" > "$WORK/known_hosts"
+        printf '%s %s\n' "$tb_hs_endpoint" "$tb_hs_hostkey" > "$WORK/known_hosts"
+    elif [ -f "$WORK/previous" ] && awk -v h="$tb_hs_endpoint" 'tolower($1)==tolower(h){found=1} END{exit !found}' "$WORK/previous"; then
+        mv "$WORK/previous" "$WORK/known_hosts" || return 1
     elif [ "$TBH_AUTH" = tailscale ] && [ "$TBH_TRANSPORT" = own ]; then
         tb_host_peer_keys > "$WORK/peer-keys" || :
         while IFS= read -r tb_hs_k; do
-            [ -z "$tb_hs_k" ] || printf '%s %s\n' "$TBH_TARGET" "$tb_hs_k"
+            [ -z "$tb_hs_k" ] || printf '%s %s\n' "$tb_hs_endpoint" "$tb_hs_k"
         done < "$WORK/peer-keys" > "$WORK/known_hosts"
     fi
     tb_hs_strict=yes
     if [ ! -s "$WORK/known_hosts" ]; then
         [ "$TBH_AUTH" = tailscale ] && [ "$TBH_TOFU" -eq 1 ] || { tb_host_error 'supply a trusted host key or explicit first-use consent'; return 2; }
         tb_hs_strict=accept-new
-        [ ! -f "$TBH_PREFIX/known_hosts" ] || cp "$TBH_PREFIX/known_hosts" "$WORK/known_hosts"
+        [ ! -f "$WORK/previous" ] || mv "$WORK/previous" "$WORK/known_hosts" || return 1
     fi
     tb_hs_kex=$(tb_host_pq)
     if [ "$TBH_AUTH" = key ]; then
@@ -103,18 +143,23 @@ tb_host_setup() {
     fi
     {
         printf 'Host host\n    HostName %s\n    User %s\n' "$TBH_TARGET" "$TBH_USER"
+        printf '    Port %s\n    GlobalKnownHostsFile none\n    UpdateHostKeys no\n' "$TBH_PORT"
         printf '    BatchMode yes\n    IdentitiesOnly yes\n    ConnectTimeout 20\n'
         printf '    UserKnownHostsFile %s/known_hosts\n    StrictHostKeyChecking %s\n' "$TBH_PREFIX" "$tb_hs_strict"
         if [ "$TBH_AUTH" = key ]; then
-            printf '    IdentityFile %s/ssh_key\n    HostKeyAlgorithms %s\n' "$TBH_PREFIX" "$tb_hs_alg"
+            printf '    IdentityAgent none\n    IdentityFile %s/ssh_key\n    HostKeyAlgorithms %s\n' "$TBH_PREFIX" "$tb_hs_alg"
             tb_hs_user_alg=$(awk 'NR==1{print $1}' "$WORK/user-key")
             [ "$tb_hs_user_alg" = ssh-rsa ] || printf '    PubkeyAcceptedAlgorithms %s\n' "$tb_hs_user_alg"
         else printf '    PubkeyAuthentication no\n'; fi
         if [ -n "$tb_hs_kex" ]; then
-            [ "$TBH_AUTH" = key ] || tb_hs_kex=^$tb_hs_kex
+            [ "$TBH_AUTH:$TBH_PQ" = key:1 ] || tb_hs_kex=^$tb_hs_kex
             printf '    KexAlgorithms %s\n' "$tb_hs_kex"
         fi
-        printf '    ServerAliveInterval 30\n    ControlMaster auto\n    ControlPath %s/cm-%%C\n    ControlPersist 10m\n' "$TBH_PREFIX"
+        printf '    ServerAliveInterval 30\n'
+        if ! tb_host_mux; then
+            TBH_MUX=0
+            printf '    ControlMaster no\n    ControlPath none\n    ControlPersist no\n'
+        fi
         if [ "$TBH_TRANSPORT" = own ]; then
             printf '    ProxyCommand '; tb_host_quote "$TBH_TS"; printf ' '; tb_host_quote "--socket=$TBH_SOCKET"; printf ' nc %%h %%p\n'
         elif [ -n "$TBH_PROXY" ]; then

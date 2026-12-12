@@ -73,6 +73,65 @@ grep -q 'StrictHostKeyChecking yes' "$TAILBRIDGE_HOST_PREFIX/ssh_config"
 grep -q 'KexAlgorithms mlkem' "$TAILBRIDGE_HOST_PREFIX/ssh_config"
 [ "$(ls -ld "$TAILBRIDGE_HOST_PREFIX" | cut -c5-10)" = '------' ]
 COUNT=$((COUNT+3))
+# Pin each endpoint. Never reuse a master after a new setup.
+config=$TAILBRIDGE_HOST_PREFIX/ssh_config
+pins=$TAILBRIDGE_HOST_PREFIX/known_hosts
+profile=$TAILBRIDGE_HOST_PREFIX/profile
+grep -qx '    Port 22' "$config"
+grep -qx '    IdentityAgent none' "$config"
+grep -qx '    GlobalKnownHostsFile none' "$config"
+grep -qx '    UpdateHostKeys no' "$config"
+grep -q '^target.example.invalid ssh-ed25519 ' "$pins"
+for bad_port in '' 0 01 +1 -1 3.5 65536 123456789123456789123456789 '22 extra'; do
+    expect 2 setup_key --port "$bad_port"
+done
+expect 2 setup_key --port
+BRIDGE_SSH_MUX=invalid expect 2 setup_key
+expect 0 setup_key --target 2001:db8::1 --port 65535 --no-ssh-mux --connect-proxy proxy:8080 --no-pq
+grep -qF 'KexAlgorithms ^mlkem' "$config"
+grep -qF '[2001:db8::1]:65535 ssh-ed25519 ' "$pins"
+grep -qx '    Port 65535' "$config"
+grep -q 'http-connect .* %h %p' "$config"
+grep -qx '    ControlMaster no' "$config"
+grep -qx '    ControlPath none' "$config"
+grep -qx '    ControlPersist no' "$config"
+grep -qx "TBH_PORT='65535'" "$profile"
+grep -qx "TBH_MUX='0'" "$profile"
+chmod 644 "$profile"
+expect 1 sh "$TOOL" host env
+chmod 600 "$profile"
+printf "%s\n" "TBH_PORT='0'" >> "$profile"
+expect 1 sh "$TOOL" host env
+mkdir "$TEST/probe"
+cat > "$TEST/probe/python3" <<'SH'
+#!/bin/sh
+exit "${FAKE_PROBE_RC:-0}"
+SH
+chmod 755 "$TEST/probe/python3"
+PATH=$TEST/probe:$PATH FAKE_PROBE_RC=1 expect 0 setup_key --ssh-mux
+grep -qx '    ControlPath none' "$config"
+PATH=$TEST/probe:$PATH BRIDGE_SSH_PORT=1 expect 0 setup_key --ssh-mux
+grep -qx '    Port 1' "$config"
+if [ "${#TAILBRIDGE_HOST_PREFIX}" -le 40 ]; then
+    grep -qx '    ControlMaster auto' "$config"
+    old=$(grep ' ControlPath ' "$config")
+    PATH=$TEST/probe:$PATH expect 0 setup_key --port 1 --connect-proxy proxy:8080
+    grep -qx '    ControlMaster auto' "$config"
+    [ "$(grep ' ControlPath ' "$config")" != "$old" ]
+fi
+cat > "$TEST/bin/peer" <<'SH'
+#!/bin/sh
+printf '%s\n' '{"Peer":{"peer":{"TailscaleIPs":["2001:db8::1"],"sshHostKeys":["ssh-ed25519 Zml4dHVyZQ=="]}}}'
+SH
+chmod 755 "$TEST/bin/peer"
+expect 0 sh "$TOOL" host setup --transport own --ssh-auth tailscale --tailscale "$TEST/bin/peer" --target 2001:db8::1 --user task --port 2200
+grep -qF '[2001:db8::1]:2200 ssh-ed25519 ' "$pins"
+grep -q ' nc %h %p' "$config"
+printf '%s\n' '[2001:db8::1]:2200 ssh-ed25519 b2xk' > "$pins"
+expect 0 sh "$TOOL" host setup --transport own --ssh-auth tailscale --tailscale "$TEST/bin/peer" --target 2001:db8::1 --user task --port 2200 --trust-on-first-use
+grep -qxF '[2001:db8::1]:2200 ssh-ed25519 b2xk' "$pins"
+grep -qx '    StrictHostKeyChecking yes' "$config"
+expect 0 setup_key
 expect 0 sh "$TOOL" host env
 grep -q TAILBRIDGE_HOST_PREFIX "$TEST/out"
 grep -q BRIDGE_MNT "$TEST/out"
@@ -116,6 +175,7 @@ grep -q 'StrictHostKeyChecking accept-new' "$TAILBRIDGE_HOST_PREFIX/ssh_config"
 printf '%s\n' 'target ssh-ed25519 Zml4dHVyZQ==' > "$TAILBRIDGE_HOST_PREFIX/known_hosts"
 expect 0 sh "$TOOL" host setup --target target --user task --transport platform --ssh-auth tailscale --trust-on-first-use
 grep -q Zml4dHVyZQ "$TAILBRIDGE_HOST_PREFIX/known_hosts"
+grep -q 'StrictHostKeyChecking yes' "$config"
 COUNT=$((COUNT+3))
 expect 0 sh -c '. "$1/tools/tailbridge/host-common.sh"; . "$1/tools/tailbridge/host-install.sh"; WORK=$2; TBHI_VERSION=10.6p2; tb_host_fetch() { printf "%s\n" "- SHA256 (openssh-10.6p2.tar.gz) = YWJjZA==" > "$2"; }; [ "$(tb_host_ssh_checksum)" = YWJjZA== ]' sh "$ROOT" "$TEST"
 expect 0 sh -c '. "$1/tools/tailbridge/host-common.sh"; . "$1/tools/tailbridge/host-install.sh"; WORK=$2; TBHI_VERSION=10.6p1; tb_host_fetch() { case $1 in *release-10.6p1*) return 1;; esac; printf "%s\n" "- SHA256 (openssh-10.6p1.tar.gz) = YWJjZA==" > "$2"; }; [ "$(tb_host_ssh_checksum)" = YWJjZA== ]' sh "$ROOT" "$TEST"

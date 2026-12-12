@@ -10,8 +10,7 @@ tb_host_connect() {
     [ "$#" -eq 3 ] || { tb_host_error 'http-connect needs proxy, host and port'; return 2; }
     tb_host_proxy_address "$1" && tb_host_safe "$2" || { tb_host_error 'invalid CONNECT destination'; return 2; }
     case $2 in -*|*@*|*%*) return 2;; esac
-    case $3 in ''|*[!0-9]*) return 2;; esac
-    [ "$3" -ge 1 ] && [ "$3" -le 65535 ] || return 2
+    tb_host_port "$3" || return 2
     if command -v ncat >/dev/null 2>&1; then ncat --proxy "$1" --proxy-type http "$2" "$3"; return $?; fi
     if command -v nc >/dev/null 2>&1 && nc -h 2>&1 | grep -q 'proxy_protocol'; then
         nc -X connect -x "$1" "$2" "$3"; return $?
@@ -154,7 +153,7 @@ tb_host_doctor() {
         printf 'ok ssh: login in %s seconds\n' "$(( $(date +%s) - tb_hd_start ))"
     else printf '%s\n' 'FAIL ssh: check server, account, host key and tailnet rule'; tb_hd_failed=1; fi
     if [ -f "$TBH_PREFIX/known_hosts" ] && grep -q ' ssh-mldsa' "$TBH_PREFIX/known_hosts" && [ "$TBH_TRANSPORT" = own ]; then
-        tb_host_bounded 8 "$TBH_TS" "--socket=$TBH_SOCKET" nc "$TBH_TARGET" 22 < /dev/null > "$WORK/banner" 2>/dev/null || :
+        tb_host_bounded 8 "$TBH_TS" "--socket=$TBH_SOCKET" nc "$TBH_TARGET" "$TBH_PORT" < /dev/null > "$WORK/banner" 2>/dev/null || :
         "$TBH_SSH" -V < /dev/null > "$WORK/client-version" 2>&1 || :
         tb_hd_server=$(sed -nE 's/.*OpenSSH_(for_Windows_)?([0-9]+\.[0-9]+).*/\2/p' "$WORK/banner" | head -n1)
         tb_hd_client=$(sed -nE 's/.*OpenSSH_(for_Windows_)?([0-9]+\.[0-9]+).*/\2/p' "$WORK/client-version" | head -n1)
