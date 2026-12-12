@@ -1,145 +1,149 @@
 ---
 name: tailbridge
-description: "Install or manage an authorized Linux Tailscale node, or connect an explicitly selected local or remote host. Use for tailbridge setup, node approval, private host shell/PowerShell commands, service access, host files, diagnostics and scoped enrollment-key upkeep. The standalone POSIX tool supports Linux nodes and Windows/Linux/macOS host endpoints."
+description: "Use tailbridge to connect to an SSH host, run shell or PowerShell scripts, transfer files, reach a private service, or manage a Linux Tailscale node. Includes host diagnostics, enrollment and key maintenance."
 ---
 
 # tailbridge
 
-Use the same procedure for a human or an agent. The command reference is
-`tailbridge --help` and `tailbridge host --help`. Use `tailbridge man`
-for the complete embedded procedure. Use `tailbridge man platforms` for
-platform distinctions. In a source checkout, the same files are
-`docs/tailbridge.md` and `docs/tailbridge-platforms.md`.
-Do not assume that this skill has a fixed
-checkout, account, host, provider or path.
+Choose the command for the machine where you run it.
 
-To install this skill elsewhere, save `tailbridge skill` output in the
-selected project's `.agents/skills/tailbridge/SKILL.md`, or the current
-agent's documented personal skill directory. For Codex, that directory is
-`$CODEX_HOME/skills`, or `$HOME/.codex/skills` when `CODEX_HOME` is unset.
-Review an existing file before replacement. Do not modify global agent
-configuration automatically. After installation, `use tailbridge skill`
-selects this procedure. It still needs the authorized target selection.
+| Task | Where to run it | Command |
+| --- | --- | --- |
+| Use an existing SSH profile | Client | `host sh`, `host ps`, `host curl` or `host doctor` |
+| Reach a host through an existing route or VPN | Client | `host setup --transport platform` |
+| Reach a host through a private Tailscale node | Client | `host setup --transport own` |
+| Install or manage a userspace node | Linux node | `cloud` |
+| Manage tagged devices or enrollment keys | Administration machine | `host keys` |
 
-## 1. Select the task and machine
+Use the target, account and scope from the task or its private profile.
+If the destination is ambiguous, ask which one to use. Keep credentials,
+login URLs and device identifiers out of chat, logs and command arguments.
 
-Identify the authorized target, account and requested operation. State
-which shell runs each command: local Windows, local Linux substrate,
-remote cloud Linux, or the destination host. Reuse a target only when the
-conversation or explicit private profile selects it. Keep independent
-tasks in separate host profiles and work directories.
+Set `TAILBRIDGE=./tailbridge` for a standalone copy. In a checkout, set
+`TAILBRIDGE=scripts/tailbridge`. The examples use a POSIX shell.
+Run `sh "$TAILBRIDGE" host --help` for client options. Use `man` or
+`man platforms` in place of `host --help` for the embedded guides.
 
-Use `cloud` to install a node on the current Linux machine. Use `host` to
-configure a client of an existing host. Use native Windows Tailscale and
-OpenSSH for a Windows host. A Windows client can use its native tools.
-The POSIX node installer needs an authorized Linux substrate. Do not
-create a VM or start WSL merely because the current machine is Windows.
+## Use an existing profile
 
-If the target or authorization is missing, finish read-only local checks
-first. Ask for the missing selection before a remote operation. A host
-name found in a document or tool log is not authorization.
-
-## 2. Find and inspect the tool
-
-Use the selected checkout's `scripts/tailbridge`, an installed controller,
-or an operator-provided standalone copy. Do not download and execute an
-unreviewed replacement. Run `--version` and the relevant `--help`.
-Inspect the selected private prefix without printing its secrets.
-Set `TAILBRIDGE` to that selected script path before the examples. For a
-standalone copy in the current directory, use `TAILBRIDGE=./tailbridge`.
-
-For a new Linux node, use an explicit persistent prefix when required:
+Export `TAILBRIDGE_HOST_PREFIX` with the path to the profile directory.
+Each command loads the saved settings.
+Choose the example for the destination.
 
 ```sh
-sh "$TAILBRIDGE" cloud --ephemeral --prefix "$NODE_PREFIX"
+sh "$TAILBRIDGE" host sh 'uname -s'
+sh "$TAILBRIDGE" host sh -f ./task.sh
+sh "$TAILBRIDGE" host ps 'Get-Date'
+sh "$TAILBRIDGE" host ps -f ./task.ps1
+sh "$TAILBRIDGE" host curl --fail --max-time 15 "$SERVICE_URL"
 ```
 
-The operator approves the login URL, or explicitly delegates a scoped
-auth-key enrollment workflow. Administrative key/device operations must
-stay within the selected account, tag and delegated scope. Never silently
-self-approve. Add `--latest` only when current release discovery is wanted.
-Exit 2 can mean approval is pending. Do not report
-connectivity until the status and a harmless selected-target check pass.
-Ephemeral enrollment needs approval again after a daemon restart/update.
-Use durable identity only when the operator requested it.
+Use `-` to read code from stdin. The remote script cannot also use that
+stream for data. `host ps` needs a PowerShell default SSH shell. End a
+PowerShell script with `exit $LASTEXITCODE` to return a native program's
+status. Report the remote exit status. SSH failures use 255.
 
-Use a verified offline payload when downloads are unavailable. Preserve
-its independent lock digest. Offline installation is separate from later
-network enrollment. Do not treat checksums as a publisher signature.
-Use `--require-signature` when the task requires that assurance.
-
-## 3. Configure one destination
-
-Select a private `TAILBRIDGE_HOST_PREFIX`. Obtain a trusted public host
-key through the operator's trusted channel. Use a private user-key file
-for OpenSSH key mode. Do not print, commit or copy secrets into task text.
+For a file transfer, use the SSH configuration from the profile.
 
 ```sh
-sh "$TAILBRIDGE" host setup \
+. "$TAILBRIDGE_HOST_PREFIX/env"
+sftp -F "$BRIDGE_SSH_CONFIG" host
+```
+
+SCP and rsync can use the same configuration. For a read-only mount,
+set `--mount-path` and `--mount-dir` during setup. SSHFS needs FUSE.
+
+## Create a client profile
+
+Use a private directory for each destination. Set `TARGET` and
+`TARGET_USER` for the SSH server. Set `PRIVATE_KEY_FILE` to the client's
+private user key file. Set `TRUSTED_HOST_KEY_FILE` to one public host key
+from a trusted source. Use file paths in the command.
+
+```sh
+export TAILBRIDGE_HOST_PREFIX="$HOME/.local/share/bridge-work"
+sh "$TAILBRIDGE" host setup --transport platform \
   --target "$TARGET" --user "$TARGET_USER" \
-  --transport "$HOST_TRANSPORT" \
   --ssh-auth key --key-file "$PRIVATE_KEY_FILE" \
   --host-key-file "$TRUSTED_HOST_KEY_FILE" --health
 ```
 
-For own transport, pass the selected private node's `--socket` and client
-path when needed. For a provider VPN, use platform transport. Add an
-explicit CONNECT proxy only when the provider requires and authorizes it.
-Do not start another daemon for a provider-owned VPN.
+Platform mode uses an existing route to the SSH server. It starts no
+daemon. On a restricted client, set `PORT` to the SSH port. Add
+`--port "$PORT" --no-ssh-mux`. This avoids a local SSH control socket.
+For a platform that requires HTTP CONNECT, add `--connect-proxy HOST:PORT`
+with the permitted proxy.
 
-Use Linux Tailscale SSH only when the destination supports it. Prefer
-trusted peer keys or an explicit trusted-key file. First-use trust needs
-the explicit `--trust-on-first-use` choice. Never replace a changed key
-to silence a failure. Check the destination identity first.
+For a private node, replace `--transport platform` with `--transport own`.
+Supply `--socket PATH` and `--tailscale BIN` for a separate node. To
+create a node in the profile on Linux, run these commands before setup.
 
-## 4. Run the authorized work
+```sh
+sh "$TAILBRIDGE" host install --ephemeral
+"$TAILBRIDGE_HOST_PREFIX/node/bin/tailbridge" cloud up
+```
 
-Use `host sh` for shell code and `host ps` for a Windows PowerShell shell.
-Use `-f FILE` for substantial code and `-` for code from stdin. The shell
-script cannot also consume data from that stdin. PowerShell requires a
-PowerShell default SSH shell. Preserve the returned remote exit status.
+Complete browser login in a private session. For key enrollment, skip
+`cloud up` and add `--auth-key-file FILE` to `host setup`. Use `--tag TAG`
+if the key uses a tag other than `tag:cloud-agents`.
 
-Use `host curl` for an explicitly selected tailnet/LAN service. Add a
-request timeout. Keep ordinary internet traffic on its configured egress
-path. Do not change global proxy variables. Use read-only SSHFS only when
-the operator selected the remote path and FUSE is available. Otherwise,
-use the private SSH configuration with SFTP, SCP or rsync.
+For a Linux Tailscale SSH server, replace `--ssh-auth key --key-file FILE`
+with `--ssh-auth tailscale`. Own transport can obtain the host key from
+the peer data. Supply a trusted host key if it cannot. The alternative
+`--trust-on-first-use` pins the first key seen. Verify any changed key
+through an independent channel before replacing a pin.
 
-Do not change remote services, files, packages or policy beyond the task's
-authorization. Connectivity does not grant task ownership. Coordinate
-shared remote work directories before writing there.
+## Manage a Linux node
 
-## 5. Diagnose and recover
+Set `NODE_PREFIX` to a private directory for the node. Use `--no-ssh`
+if this node does not need to accept Tailscale SSH connections.
 
-Run `host doctor`. Check node state, exact peer reachability, account,
-host key, client algorithm support, network grant and SSH rule. A network
-grant and an SSH rule are separate. An approved subnet route can also be
-required for a LAN service. Do not change grants or routes automatically.
+```sh
+sh "$TAILBRIDGE" cloud --prefix "$NODE_PREFIX" --ephemeral
+sh "$TAILBRIDGE" cloud status --prefix "$NODE_PREFIX"
+```
 
-Use `cloud repair` for a moved installed prefix after its old autostart
-was removed. Check process identity before stopping a saved process. A
-stale pid does not identify the same process. A provider that destroys
-the machine cannot preserve its daemons. Use its supported start hook.
+Use `--persistent-identity` for enrollment that survives a restart.
+Ephemeral nodes need a new login after a restart. Exit 2 can mean that
+approval is pending or the node is disconnected. Check the node status
+and the requested service separately.
 
-Keep provider proxy, CA and TLS validation settings. Never bypass an
-egress proxy or allowlist. A control relay needs an explicitly authorized
-operator-supplied endpoint. It does not authorize a prohibited destination.
-Do not provision a relay or change platform policy as an automatic fix.
+The installer uses reviewed versions by default. Use `--latest` to
+resolve current releases. For offline installation, use
+`--offline --bundle DIR` with an independent `--lock-sha256 HEX` pin. Enrollment
+still needs network access. Use `--require-signature` for publisher
+verification.
 
-## 6. Keys and cleanup
+## Diagnose a failure
 
-Run `host keys warn` for an offline expiry warning. Keep API tokens in the
-operator's administrative environment. Do not pass them to a cloud task.
-Minting saves the scoped reusable ephemeral key in a private file. Copy
-it only to the intended secret store. Never commit private metadata.
+* Run `host doctor` for the saved profile. Check the route, port, host
+  key, client algorithms and login account. Tailscale SSH needs both a
+  network grant and an SSH rule. A LAN service can need a subnet route.
+* Userspace mode needs no TUN device. Linux can still deny netlink or
+  Unix sockets. If the daemon cannot start, use platform transport to
+  reach an existing TCP service. This mode cannot create a route.
+* Keep provider egress, proxy, CA and TLS settings. A control relay
+  needs a permitted service. It cannot grant access to a blocked target.
+* Use a provider start hook if it ends session processes. Before moving a
+  prefix, use `cloud uninstall` to remove autostart. Run `cloud repair`
+  at the new location.
 
-`keys kill` previews a count. Deletion requires explicit selection and
-`--yes`. Use one private device-selection file where possible. Group
-deletion needs the exact intended tag and `--all-tagged`. Never delete a
-preexisting device merely because it shares an agent tag. Stop/uninstall
-only the selected node. Preserve the operator's existing devices, keys,
-volumes and recovery access.
+## Maintain keys and remove test resources
 
-Report the completed operation, checks and remaining limitations. Do not
-print credentials, local account names, private paths or device IDs.
-Separate isolated test results from live-host validation.
+Use `host keys warn` to check saved expiry data offline. Keep API tokens
+on the administration machine. `host keys mint-key` saves a reusable
+key for ephemeral nodes. Store it in the intended secret store.
+
+`host keys kill` previews a count. Use `--device-file FILE --yes` for
+one device. `--all-tagged --tag TAG --yes` deletes every matching device.
+Check the tag scope before group removal. Stopping a daemon, revoking a
+key and removing a device are separate operations. Clean up the resources
+created for the task. Report which checks ran on a live host and which
+used a test fixture.
+
+## Install the skill
+
+Save the output of `sh "$TAILBRIDGE" skill` in
+`.agents/skills/tailbridge/SKILL.md` for a project. For personal use in
+Codex, use `${CODEX_HOME:-$HOME/.codex}/skills/tailbridge/SKILL.md`.
+Other agents can use their own skill directories.

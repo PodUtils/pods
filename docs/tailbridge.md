@@ -1,69 +1,65 @@
 # tailbridge
 
-`scripts/tailbridge` is a standalone POSIX shell tool. Copy that file to
-another Linux machine and run it with `sh`. It does not need this checkout.
-The source modules are in `tools/tailbridge`. Build the entry point with
-`sh tools/tailbridge/build.sh`. Run `sh scripts/tailbridge --help` for the
-cloud command reference. Run `sh scripts/tailbridge host --help` for the
-host command reference. The portable agent procedure is
-[skills/tailbridge/SKILL.md](../skills/tailbridge/SKILL.md).
+Use `host` on the client to reach an SSH server or private service.
+Use `cloud` on Linux to install or manage a userspace Tailscale node.
+A Linux machine can have both roles.
 
-`tailbridge skill` prints that complete skill from the standalone file.
-`tailbridge man` prints this manual. These commands need no node, prefix,
-Linux runtime or network. To install the skill in a selected project:
+| Starting point | Next step |
+| --- | --- |
+| A saved profile | [Run a command](#run-a-command). |
+| An existing route or VPN | [Set up a client](#set-up-a-client) with `--transport platform`. |
+| A client that needs a private node | [Use a private node](#use-a-private-node) with `--transport own`. |
+| A Linux machine that will join the tailnet | [Install a cloud node](#install-a-cloud-node). |
+| A Windows, macOS or Linux SSH server | See [platform setup](tailbridge-platforms.md). |
+
+## Use the standalone file
+
+Copy `scripts/tailbridge` to a machine with a POSIX shell. Set
+`TAILBRIDGE=./tailbridge` in the directory with the copy. In a checkout,
+set `TAILBRIDGE=scripts/tailbridge`. These commands work offline.
+
+```sh
+sh "$TAILBRIDGE" --version
+sh "$TAILBRIDGE" --help
+sh "$TAILBRIDGE" host --help
+sh "$TAILBRIDGE" man
+sh "$TAILBRIDGE" man platforms
+```
+
+To install the [agent skill](../skills/tailbridge/SKILL.md) for a project,
+run these commands in its root. The second command replaces the skill file.
 
 ```sh
 mkdir -p .agents/skills/tailbridge
 sh "$TAILBRIDGE" skill > .agents/skills/tailbridge/SKILL.md
 ```
 
-For personal installation, copy the same output to the current agent's
-documented personal skills directory. For Codex, use
-`$CODEX_HOME/skills/tailbridge/SKILL.md`, or `$HOME/.codex/skills/tailbridge/SKILL.md`
-when `CODEX_HOME` is unset. For another agent, use its supported location.
-Review an existing skill before replacement. The tool does not change a
-global directory automatically. After installation, ask the agent to
-`use tailbridge skill`. The skill requires an explicit local/remote role
-and destination. It does not contain a fixed machine or credential.
-
-## Select the role
-
-| Role | Command namespace | Effect |
-| --- | --- | --- |
-| Linux cloud or remote node | `cloud` | Install and manage a private userspace node. |
-| Linux client of an existing host | `host` | Configure one destination and run selected host operations. |
-| Native Windows or macOS host | Native Tailscale and OpenSSH | Supply an authorized host endpoint. |
-| Windows client | Native SSH/Tailscale, or an authorized Linux substrate | Select the target explicitly. |
-
-`cloud` is optional for the original cloud command grammar. The two
-namespaces keep host setup separate from node lifecycle. A cloud node can
-also be a remote target. A host profile is a client configuration. It does
-not install or change the remote host's SSH server.
-
-Select the machine before each task. State whether the command runs
-locally or remotely. State the destination account and operating system.
-Use one private host profile for each independent destination. Set
-`TAILBRIDGE_HOST_PREFIX` to select it. Never infer the target from a
-hostname in task text, a process report or another session's environment.
+For personal use in Codex, save the same output in
+`${CODEX_HOME:-$HOME/.codex}/skills/tailbridge/SKILL.md`.
+Other agents can use their own skill directories. Give the agent a task
+such as "Use the tailbridge skill to check SSH with the current profile."
 
 ## Install a cloud node
 
 ```sh
-sh scripts/tailbridge cloud --ephemeral
+sh "$TAILBRIDGE" cloud --ephemeral
 ```
 
-The default uses reviewed version pins. Add `--latest` for explicit
-current-release discovery. Approve the printed login URL through the permitted browser flow. The
-operator needs the selected tag's ownership permission. Enrollment,
-network grants and SSH rules are separate permissions. The tool does not
-edit tailnet policy or approve itself.
+Use the login URL in a private browser session. Keep it out of shared
+logs and messages. The default tag is `tag:cloud-agents`. Use `--tags`
+to select tags you can assign. Node enrollment, network grants and SSH
+rules are separate. The installer leaves tailnet policy unchanged.
+Tailscale SSH is enabled by default. Use `--no-ssh` for a client that
+does not need to serve SSH.
 
 The cloud runtime uses Linux, a POSIX shell, ordinary POSIX utilities and
 curl or wget for online downloads. It does not require Bash, Python, jq,
 a package manager, a compiler or a separate SHA-256 program. Its awk
 fallback checks SHA-256 when native hash programs are absent. Podnet needs
 a supported Linux architecture and permitted containment capabilities.
-Userspace Tailscale needs no TUN or kernel route changes.
+Userspace Tailscale needs no TUN device or kernel route changes.
+The daemon still uses netlink and a local Unix socket. If the host
+denies either operation, see [platform setup](tailbridge-platforms.md).
 
 Managed nodes can expose private loopback listeners with
 `--http-proxy-listen 127.0.0.1:1056` and
@@ -74,20 +70,19 @@ HTTP listener gives `host curl` a direct userspace fallback when podnet
 containment is unavailable. Podnet and the stock-node fallback remain
 available. No global application proxy setting changes.
 
-Use `--prefix DIR` for durable storage. `--persistent-identity` keeps
-enrollment across daemon restarts. `--ephemeral` uses memory state and
-needs another browser approval after a daemon restart or binary update.
-An unchanged install preserves the running daemon. `--no-login` installs
-and starts it without claiming that enrollment completed.
+Use `--prefix DIR` to select the storage location. The default
+`--persistent-identity` keeps enrollment across daemon restarts.
+`--ephemeral` keeps identity in memory. An unchanged installation retains
+the running daemon. Changes to binaries, the controller or saved settings
+can restart it. After a restart, enroll an ephemeral node again.
 
-A controller or saved-configuration change can restart the daemon even
-when binary pins stay the same. An ephemeral node then needs a new browser
-approval or an explicitly delegated auth-key workflow.
+`--no-login` installs and starts the daemon. Use `cloud up` to enroll
+later. Check `cloud status` for `backend=Running`.
 
-`--persistence auto` uses a usable systemd manager or the detached shell
-supervisor. `required` requires systemd. `none` selects the detached
-supervisor. User service survival after logout can require administrator
-configured lingering. A provider that ends all session processes needs
+`--persistence auto` uses systemd when available. Otherwise it uses the
+detached shell supervisor. Select `required` to require systemd or `none`
+to use the supervisor. A user service can need systemd lingering to
+survive logout. A provider that ends all session processes needs
 its own documented daemon or start hook. A filesystem snapshot does not
 keep a process alive.
 
@@ -124,7 +119,7 @@ verification establishes integrity against its HTTPS source. It is not an
 independent publisher signature.
 
 ```sh
-sh scripts/tailbridge cloud prepare --latest --output ./payload
+sh "$TAILBRIDGE" cloud prepare --latest --output ./payload
 sh ./payload/tailbridge cloud --offline --bundle ./payload --no-login
 ```
 
@@ -134,50 +129,77 @@ digest during transport. Offline signature checks need local trusted-root
 material. Offline installation does not make later enrollment possible
 without permitted network access.
 
-## Configure an explicit host
+## Set up a client
 
-First obtain authorization for the host and account. Obtain its public
-host key through a trusted channel. Store the private user key in a
-private file. The examples use shell variables for operator-selected
-values. They are not literal destination names.
+The profile stores the client configuration. Setup leaves the remote
+SSH server unchanged. Use a separate directory for each destination.
+Set these variables in the client shell.
 
-For a private userspace node:
+| Variable | Value |
+| --- | --- |
+| `TARGET` | Server name or address reachable from the client |
+| `TARGET_USER` | Login account on the server |
+| `PRIVATE_KEY_FILE` | Path to an unencrypted SSH user key for batch login |
+| `TRUSTED_HOST_KEY_FILE` | Path to one public host key from a trusted source, in OpenSSH public key format |
+
+Setup copies the user key into the private profile. Keep the server's
+private host key on the server. If an existing route or VPN reaches the
+server, run this example. Platform mode starts no daemon.
 
 ```sh
-export TAILBRIDGE_HOST_PREFIX="$HOME/.local/share/selected-host"
-sh scripts/tailbridge host install --ephemeral
-sh scripts/tailbridge host setup \
+export TAILBRIDGE_HOST_PREFIX="$HOME/.local/share/bridge-work"
+sh "$TAILBRIDGE" host setup --transport platform \
   --target "$TARGET" --user "$TARGET_USER" \
-  --transport own --socket "$TAILBRIDGE_HOST_PREFIX/node/run/ts.sock" \
   --ssh-auth key --key-file "$PRIVATE_KEY_FILE" \
   --host-key-file "$TRUSTED_HOST_KEY_FILE" --health
 ```
 
-`host install` invokes the verified cloud installer with `--no-login` and
-the profile's `node` subdirectory. Enroll that node with its installed
-controller before setup. Alternatively, supply `--auth-key-file FILE` to
-setup. The key must have the explicit enrollment tag permission. Setup
-passes it to Tailscale through a private temporary file. It never puts the
-key in argv. Use `--tag` when the key does not use `tag:cloud-agents`.
+The default SSH port is 22. Use `--port PORT` to select another port.
+For a client that cannot create Unix sockets, add `--no-ssh-mux`.
+This opens a separate SSH connection for each command. Use `--ssh-mux`
+to restore automatic connection sharing. A long control socket path
+or a socket error can prevent sharing.
 
-For a platform-managed tailnet or an already permitted local route:
+If the platform uses a CONNECT proxy, add `--connect-proxy HOST:PORT`.
+Omit credentials from the proxy address. CONNECT uses ncat, OpenBSD nc
+or an optional Python 3 relay. SSH still verifies the server key.
+
+## Use a private node
+
+Set the client variables from [client setup](#set-up-a-client).
+For an existing private node, go directly to setup. Supply the node's
+`--socket PATH` and `--tailscale BIN` if it lives outside the profile.
+For a new node, run these commands on the Linux client.
 
 ```sh
-sh scripts/tailbridge host setup \
-  --target "$TARGET" --user "$TARGET_USER" --transport platform \
-  --ssh-auth key --key-file "$PRIVATE_KEY_FILE" \
-  --host-key-file "$TRUSTED_HOST_KEY_FILE"
+export TAILBRIDGE_HOST_PREFIX="$HOME/.local/share/bridge-work"
+sh "$TAILBRIDGE" host install --ephemeral
 ```
 
-Add `--connect-proxy "$AUTHORIZED_CONNECT_PROXY"` only when that platform
-requires and permits a CONNECT path. It must be `HOST:PORT`, without
-credentials. CONNECT uses ncat, OpenBSD nc, or an optional Python 3 relay.
-It preserves binary duplex traffic and the underlying SSH verification. A
-platform route does not prove that every tailnet address is reachable.
-Test the exact approved destination and service.
+`host install` starts a node under the profile's `node` directory with
+`--no-login`. For browser login, run the installed controller.
 
-For Linux Tailscale SSH, select `--ssh-auth tailscale`. Setup can pin a
-peer key from the private LocalAPI. When it has no trusted peer key,
+```sh
+"$TAILBRIDGE_HOST_PREFIX/node/bin/tailbridge" cloud up
+```
+
+For key enrollment, skip the browser step. Add `--auth-key-file FILE`
+to the setup command below. The key must permit the enrollment tag.
+Use `--tag TAG` for a tag other than `tag:cloud-agents`. Setup passes
+the key to Tailscale through a private temporary file.
+
+```sh
+sh "$TAILBRIDGE" host setup --transport own \
+  --target "$TARGET" --user "$TARGET_USER" \
+  --ssh-auth key --key-file "$PRIVATE_KEY_FILE" \
+  --host-key-file "$TRUSTED_HOST_KEY_FILE" --health
+```
+
+## Choose SSH authentication
+
+For Linux Tailscale SSH, replace `--ssh-auth key --key-file FILE` with
+`--ssh-auth tailscale`. With own transport and a peer IP address, setup
+can pin a peer key from the private LocalAPI. When it has no trusted peer key,
 supply `--host-key-file`. `--trust-on-first-use` explicitly permits the
 first connection to pin a key. Repeated setup keeps that pin. A changed
 server key requires a new trusted-key decision. Tailscale SSH is not a
@@ -186,31 +208,32 @@ Windows SSH server.
 Key mode requires a supported post-quantum key exchange by default.
 Setup queries the client's supported algorithms. It does not put unknown
 algorithms in the SSH configuration. `--no-pq` explicitly permits the
-client defaults when the operator accepts classical key exchange.
+client defaults when the client has no supported post-quantum exchange.
 Post-quantum exchange does not imply a post-quantum host or user key.
 ML-DSA key support must match at both ends. Compare client and server
 OpenSSH versions when a supported key type still fails.
 
-## Run a selected operation
+## Run a command
+
+Export `TAILBRIDGE_HOST_PREFIX` again in a new shell for a custom profile.
+Select a command for the remote shell or service.
 
 ```sh
-sh scripts/tailbridge host sh 'uname -s'
-sh scripts/tailbridge host sh -f ./task.sh
-sh scripts/tailbridge host ps 'Get-Date'
-sh scripts/tailbridge host ps -f ./task.ps1
-sh scripts/tailbridge host curl --fail --max-time 15 "$AUTHORIZED_SERVICE_URL"
-sh scripts/tailbridge host doctor
+sh "$TAILBRIDGE" host sh 'uname -s'
+sh "$TAILBRIDGE" host sh -f ./task.sh
+sh "$TAILBRIDGE" host ps 'Get-Date'
+sh "$TAILBRIDGE" host ps -f ./task.ps1
+sh "$TAILBRIDGE" host curl --fail --max-time 15 "$AUTHORIZED_SERVICE_URL"
+sh "$TAILBRIDGE" host doctor
 ```
 
 `sh` sends the script on stdin. It uses remote Bash when present and
 remote POSIX sh otherwise. The script cannot also read data from stdin.
-`ps` sends UTF-8 code as base64. Large scripts use a stdin transport to
-avoid Windows command-line limits. It keeps stdout, stderr and exit
+`ps` sends UTF-8 code as base64 on stdin to avoid Windows command-line
+limits. It keeps stdout, stderr and exit
 status separate. Output loses carriage returns. To return a native
 program's code from PowerShell, end that script with `exit $LASTEXITCODE`.
-PowerShell's native-program status variable is separate from an explicit
-script exit status. PowerShell operations
-require a PowerShell default SSH shell. Both commands return the remote
+`host ps` needs a PowerShell default SSH shell. Both commands return the remote
 script's status. SSH errors use 255.
 
 PowerShell output uses separate FIFO filters. With `stdbuf`, partial
@@ -276,7 +299,7 @@ It uses userspace networking, a private socket, private state and
 loopback-only HTTP/SOCKS listeners. Then pass its
 socket and client path to host setup.
 
-`host install-tools` lists the original optional jq, SSHFS, rsync and
+`host install-tools` lists the optional jq, SSHFS, rsync and
 Python prerequisites. `host install-tools --install-deps` installs them
 with apt-get only from an authorized root shell or passwordless sudo.
 The baseline runtime does not need these optional tools.
@@ -286,8 +309,8 @@ network requests. `warn` needs no network or token. `mint-key` creates a
 reusable, ephemeral, preauthorized key with one selected tag. It accepts
 1 to 90 days. `--clipboard` supports Windows clip, macOS pbcopy, Wayland
 and X11. Keys remain in a private file when no clipboard is available.
-`status --save` refreshes private API expiry metadata. API tokens stay in
-the operator's administration environment. Do not send them to agents.
+`status --save` refreshes private API expiry metadata. Keep API tokens on
+the administration machine.
 The helper refuses redirects and never prints keys or device identifiers.
 
 `keys kill` only counts selected-tag devices by default. A deletion needs

@@ -1,10 +1,10 @@
 # tailbridge feature map
 
-The two source kits have separate command namespaces. This map records
-each source capability and its selected interface. A private host profile
-is not a cloud-node prefix. Neither format is the `pods.lock` contract.
+Use `host` on the client. Use `cloud` to manage a Linux node.
+A client profile stores SSH settings. A node prefix stores the daemon,
+binaries and state. Neither uses `pods.lock`.
 
-## Remote-host guide
+## Client commands
 
 | Source capability | tailbridge interface |
 | --- | --- |
@@ -33,7 +33,8 @@ is not a cloud-node prefix. Neither format is the `pods.lock` contract.
 | PQ-only key-mode exchange | Default in key mode; explicit `--no-pq` permits client defaults. |
 | PQ preference with Tailscale SSH | Prefix the supported list to the client defaults. |
 | ML-DSA version compatibility | Version check in `host doctor`; client/server guidance in the manual. |
-| SSH control connection reuse | Private `ControlPath`, `ControlMaster auto`, `ControlPersist 10m`. |
+| SSH port | `--port PORT` selects a TCP port from 1 to 65535. The default is 22. |
+| SSH connection sharing | `--ssh-mux` uses a private control socket when available. `--no-ssh-mux` opens a connection per command. |
 | Own-node TCP transport | Private `tailscale nc` ProxyCommand. |
 | Platform CONNECT transport | Explicit proxy and ncat, OpenBSD nc, or optional embedded Python 3 relay. |
 | Direct platform transport | Use the selected permitted network path without a ProxyCommand. |
@@ -83,6 +84,8 @@ is not a cloud-node prefix. Neither format is the `pods.lock` contract.
 | `BRIDGE_MODE` | `host up` hook enable/disable. Explicit `host setup` always runs. |
 | `BRIDGE_TS_AUTHKEY` | Key enrollment through a private temporary file. Prefer `--auth-key-file`. |
 | `BRIDGE_HOST_IP`, `BRIDGE_HOST_USER` | Explicit host/account defaults for setup. |
+| `BRIDGE_SSH_PORT` | SSH port. The default is 22. |
+| `BRIDGE_SSH_MUX` | Set 1 for automatic sharing or 0 for separate SSH connections. |
 | `BRIDGE_SSH_AUTH` | Key or Tailscale SSH default. |
 | `BRIDGE_SSH_KEY_B64`, `BRIDGE_SSH_HOSTKEY` | Secret user-key input and public host-key input. Prefer private/trusted files. |
 | `BRIDGE_TAILNET` | Own or platform default. |
@@ -105,12 +108,11 @@ is not a cloud-node prefix. Neither format is the `pods.lock` contract.
 | `BRIDGE_PODNET`, `PODNET_VERSION` | The cloud payload supplies podnet. `host install` maps `PODNET_VERSION` unless `--podnet-tag` is explicit. No unchecked optional install script. |
 | `TS_API_KEY`, `TS_BRIDGE_META` | Optional administrative token and private key-metadata path. |
 
-No token, key, device ID or real host value is embedded in a public file.
-The old advice to commit key IDs is replaced by private metadata. The
-default `tag:cloud-agent` becomes `tag:cloud-agents`; select the old tag
-explicitly when its policy is still intended. No policy is changed.
+Keep key metadata, device identifiers and credentials private.
+Use `--tag tag:cloud-agent` if the policy uses the singular tag.
+The default is `tag:cloud-agents`. Setup leaves policy unchanged.
 
-## Cloud bridge v2
+## Linux node commands
 
 The cloud namespace retains version selection, fresh manifests,
 redownload, architecture selection, native/awk hashing, optional/required
