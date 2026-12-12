@@ -355,6 +355,19 @@ firewall rules and platform egress limits still apply. Use
 connection and the peer path separately. DERP over WebSocket affects
 the peer path.
 
+For `--control-relay https://tcp.ssh.relay.ajam.dev`, Tailbridge checks
+`tailscaled userspace --capabilities`. One trailing slash is optional.
+If the output includes the word `daemon-relay-mint-v1`, the userspace
+daemon obtains and renews relay access itself. It keeps the saved proxy
+and CA settings. It starts no local podnet relay. Tailscale login and
+device approval still apply.
+
+A permanent native relay failure stops the supervisor. Check access and
+certificate trust before you start it again. If activation fails for this
+reason, Tailbridge restores any previous installation and leaves it stopped.
+Older daemons and other relay URLs use the podnet transport. The default
+release pins stay the same. No relay is selected by default.
+
 See the public [Tailscale relay guide](https://tcp.ts.relay.ajam.dev/llms.txt)
 and [SSH relay guide](https://tcp.ssh.relay.ajam.dev/llms.txt) for service
 details. Pass the service base URL, without `/llms.txt`, to the controller.
