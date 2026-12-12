@@ -37,8 +37,8 @@ COORD-003 in GitHub #5 holds the confirmed request and acceptance criteria.
 6. Record fixes and immutable retest commits in the coordination record.
 7. Test the explicit control relay with both daemon generations. Check
    the saved proxy settings, renewal and shutdown after a permanent denial.
-   The offline fixtures check transport selection and shutdown. Live
-   renewal needs a signed release with `daemon-relay-mint-v1`.
+   The offline fixtures check transport selection and shutdown. Use
+   `tailscale-ws-1.106.5.6` for the pending live renewal check.
 
 ## Prove
 

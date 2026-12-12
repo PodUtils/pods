@@ -44,7 +44,7 @@ t_offline_plan(){
     pin=$(hash "$T/bundle/BUNDLE.sha256")
     sh "$SCRIPT" cloud plan --offline --bundle "$T/bundle" --lock-sha256 "$pin" --prefix "$T/plan-only" > "$T/media-plan"
     grep -qx 'podnet=v0.4.0-beta.25' "$T/media-plan"
-    grep -qx 'tailscale=tailscale-ws-1.106.4.4' "$T/media-plan"
+    grep -qx 'tailscale=tailscale-ws-1.106.5.6' "$T/media-plan"
     grep -qx 'state_changed=false' "$T/media-plan"
     grep -qx 'selection=pinned' "$T/media-plan"
     test ! -e "$T/plan-only"
@@ -118,12 +118,7 @@ t_architecture_table(){
     must_fail sh "$SCRIPT" plan --arch unknown --podnet-tag v1 --tailscale-tag tailscale-ws-1
 }
 t_signature_modes(){
-    cat > "$T/tools/cosign" <<'COSIGN'
-#!/bin/sh
-printf '%s\n' "$*" >> "$MOCK_ROOT/cosign.log"
-exit "${MOCK_SIG_RC:-0}"
-COSIGN
-    chmod 700 "$T/tools/cosign"
+    : > "$MOCK_ROOT/cosign.log"
     sh "$SCRIPT" prepare --latest --require-signature --output "$T/signed-bundle"
     grep -q -- '--certificate-identity https://github.com/PodUtils/podnet/.github/workflows/release.yml@refs/tags/' "$MOCK_ROOT/cosign.log"
     sh "$SCRIPT" plan --offline --bundle "$T/signed-bundle" --require-signature > "$T/signed-plan"
@@ -138,7 +133,6 @@ COSIGN
     must_fail sh "$SCRIPT" prepare --latest --output "$T/bad-signature-bundle"
     must_fail sh "$SCRIPT" --bundle "$T/signed-bundle" --offline --require-signature --prefix "$T/bad-signature-node" --no-login
     test ! -e "$T/bad-signature-node/active"
-    rm "$T/tools/cosign"
 }
 t_redownload_verified_reuse(){
     prefix=$T/moved\ node
@@ -164,7 +158,7 @@ t_freshness_headers(){
 t_reviewed_default_pins(){
     sh "$SCRIPT" plan > "$T/default-pins"
     grep -q '^podnet=v0.4.0-beta.25$' "$T/default-pins"
-    grep -q '^tailscale=tailscale-ws-1.106.4.4$' "$T/default-pins"
+    grep -q '^tailscale=tailscale-ws-1.106.5.6$' "$T/default-pins"
     grep -q '^selection=pinned$' "$T/default-pins"
     sh "$SCRIPT" plan --latest > "$T/dynamic-pins"
     grep -q '^podnet=v0.4.0-beta.26$' "$T/dynamic-pins"

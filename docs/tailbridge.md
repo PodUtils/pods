@@ -365,8 +365,14 @@ device approval still apply.
 A permanent native relay failure stops the supervisor. Check access and
 certificate trust before you start it again. If activation fails for this
 reason, Tailbridge restores any previous installation and leaves it stopped.
-Older daemons and other relay URLs use the podnet transport. The default
-release pins stay the same. No relay is selected by default.
+Older daemons and other relay URLs use the podnet transport.
+No relay is selected by default.
+
+Fresh installs use `tailscale-ws-1.106.5.6`. This release supports native
+relay admission. Existing installations and bundles keep their pins.
+For an online upgrade, run the new script with `install`, the existing
+`--prefix` and `--tailscale-tag tailscale-ws-1.106.5.6`.
+Use `--require-signature` with Cosign to verify the publisher.
 
 See the public [Tailscale relay guide](https://tcp.ts.relay.ajam.dev/llms.txt)
 and [SSH relay guide](https://tcp.ssh.relay.ajam.dev/llms.txt) for service

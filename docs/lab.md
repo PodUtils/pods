@@ -16,7 +16,7 @@ the stamped installer and bundle twice, then run the installed CLI.
 An ordinary user also runs `nonroot-nocaps` in the default check:
 
 ```sh
-sh scripts/check-lab.sh dist/pods-install.sh dist/pods-0.1.0-beta.1.tar.gz
+sh scripts/check-lab.sh dist/pods-install.sh dist/pods-0.1.0-beta.2.tar.gz
 ```
 
 Run mount-dependent lanes on a host that permits their namespace and

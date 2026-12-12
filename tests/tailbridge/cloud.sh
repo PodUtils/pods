@@ -187,9 +187,16 @@ BINARY
     } > "$dest/release.json"
 }
 pkg podnet v0.4.0-beta.25 1
-pkg tailscale tailscale-ws-1.106.4.4 1
+pkg tailscale tailscale-ws-1.106.5.6 1
 printf '%s\n' '[{"tag_name":"v0.4.0-beta.25","draft":false,"published_at":"2026-12-09T00:00:00Z"},{"tag_name":"v99","draft":true,"published_at":"2099-01-01"}]' > "$MOCK_ROOT/pod-releases.json"
-printf '%s\n' '[{"ref":"refs/tags/tailscale-ws-1.106.4.4"},{"ref":"refs/tags/tailscale-ws-1.106.4.10"},{"ref":"refs/tags/unrelated-99"}]' > "$MOCK_ROOT/refs.json"
+printf '%s\n' '[{"ref":"refs/tags/tailscale-ws-1.106.5.6"},{"ref":"refs/tags/tailscale-ws-1.106.5.10"},{"ref":"refs/tags/unrelated-99"}]' > "$MOCK_ROOT/refs.json"
+# The fixture signatures are synthetic. Never pass them to the host verifier.
+cat > "$T/tools/cosign" <<'COSIGN'
+#!/bin/sh
+printf '%s\n' "$*" >> "$MOCK_ROOT/cosign.log"
+exit "${MOCK_SIG_RC:-0}"
+COSIGN
+chmod 700 "$T/tools/cosign"
 PATH=$T/tools:$PATH_ORIGINAL
 export PATH
 
@@ -219,7 +226,7 @@ t_hash_boundaries(){
         [ "$(sh "$SCRIPT" hash "$T/vector" --hash-backend awk)" = "$(hash "$T/vector")" ]
     done
 }
-t_plan(){ sh "$SCRIPT" plan --latest > "$T/plan";grep -q 'tailscale=tailscale-ws-1.106.4.4' "$T/plan";grep -q 'podnet=v0.4.0-beta.25' "$T/plan"; }
+t_plan(){ sh "$SCRIPT" plan --latest > "$T/plan";grep -q 'tailscale=tailscale-ws-1.106.5.6' "$T/plan";grep -q 'podnet=v0.4.0-beta.25' "$T/plan"; }
 t_conflicts(){
     must_fail sh "$SCRIPT" plan --latest --offline
     must_fail sh "$SCRIPT" plan --latest --lock-sha256 abc
@@ -283,7 +290,7 @@ t_refresh_checksums(){
     before=$(count_requests)
     sh "$SCRIPT" --bundle "$T/bundle" --refresh-checksums --prefix "$T/node" --persistence none --no-login
     [ "$(count_requests)" -gt "$before" ]
-    grep -q 'tailscale-ws-1.106.4.4/SHA256SUMS' "$MOCK_LOG"
+    grep -q 'tailscale-ws-1.106.5.6/SHA256SUMS' "$MOCK_LOG"
     cmp "$T/node/active" "$T/old-active"
 }
 t_refresh_failure(){
@@ -293,7 +300,7 @@ t_refresh_failure(){
 }
 t_new_latest(){
     pkg podnet v0.4.0-beta.26 2
-    pkg tailscale tailscale-ws-1.106.4.10 2
+    pkg tailscale tailscale-ws-1.106.5.10 2
     printf '%s\n' '[{"tag_name":"v0.4.0-beta.26","draft":false,"published_at":"2026-12-11T00:00:00Z"}]' > "$MOCK_ROOT/pod-releases.json"
     sh "$SCRIPT" --latest --refresh-checksums --bundle "$T/bundle" --podnet-tag stale --tailscale-tag stale --prefix "$T/node" --persistence none --no-login
     test "$(cat "$T/node/active")" != "$(cat "$T/old-active")"
@@ -338,7 +345,11 @@ t_wget_only(){
     sh "$SCRIPT" prepare --output "$T/wget-bundle"
     test -f "$T/wget-bundle/BUNDLE.sha256"
 }
-t_signature_required(){ must_fail sh "$SCRIPT" --bundle "$T/bundle" --offline --require-signature --prefix "$T/signature-node" --no-login; }
+t_signature_required(){
+    (PATH=$T/posix; must_fail \
+        sh "$SCRIPT" --bundle "$T/bundle" --offline --require-signature --prefix "$T/signature-node" --no-login)
+    grep -q 'needs cosign' "$T/expected-error"
+}
 t_cross_arch(){ must_fail sh "$SCRIPT" --bundle "$T/bundle" --offline --arch aarch64 --prefix "$T/node" --no-login; }
 t_shell_quoting(){
     prefix=$T/quote\'\ node

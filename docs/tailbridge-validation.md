@@ -1,6 +1,7 @@
 # tailbridge verification
 
-The checks below use the pinned payloads and owned test resources.
+The checks below use owned test resources. Live results apply only to
+the payloads used in those tests.
 Tailbridge changes no tailnet policy, host route, firewall or existing
 remote service. The test harness creates and removes its own container network.
 The private resource ledger is ignored by Git. Public records contain no
@@ -18,13 +19,26 @@ host profiles, optional tools, key lifecycle, and binary HTTP CONNECT.
 It uses fake HTTP/API/service commands and a loopback CONNECT fixture.
 These checks do not establish live enrollment or provider support.
 
-The cloud suite passes 65 checks, including the original installer checks,
+The cloud suite passes 74 checks, including the original installer checks,
 reviewed pins, latest selection, fresh checksums, offline bundles,
 signature failure, portable hashing, activation rollback, bounded clients,
 saved loopback proxy listeners, and explicit socket wrappers. The merged
 host suite passes 100 checks, 3 binary CONNECT cases, 2 streaming/cleanup
 cases and 10 GNU/BusyBox archive cases. Portable and generation checks
 pass on Linux. The portable checks also pass in Windows Git Bash.
+
+## Signed daemon checks
+
+On Linux x86_64, a fresh bundle used the published release files and
+metadata from a local cache. Cosign verified both checksum files against
+the release workflows and tags. A clean offline install with
+`--require-signature` selected `v0.4.0-beta.25` and
+`tailscale-ws-1.106.5.6`. The daemon reported `daemon-relay-mint-v1`.
+It started and stopped without login or a relay. An installation from
+an older bundle kept `tailscale-ws-1.106.4.4` until an explicit upgrade
+with `--tailscale-tag tailscale-ws-1.106.5.6`. The relay tests use
+fixtures for native admission, renewal failures and the podnet fallback.
+Live native renewal remains unverified.
 
 ## Restricted Linux checks
 

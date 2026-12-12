@@ -4,7 +4,7 @@ members = ["crates/pods-cli", "crates/pods-core", "crates/pods-lab", "crates/pod
 default-members = ["crates/pods-cli"]
 
 [workspace.package]
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 edition = "2024"
 rust-version = "1.99"
 license = "0BSD"
@@ -16,7 +16,7 @@ publish = false
 crates-io = false
 
 [workspace.dependencies]
-pods-core = { path = "crates/pods-core", version = "0.1.0-beta.1" }
+pods-core = { path = "crates/pods-core", version = "0.1.0-beta.2" }
 pod-core = { git = "https://github.com/PodUtils/podcrates", tag = "v0.93.0", default-features = false }
 pod-manual = { git = "https://github.com/PodUtils/podcrates", tag = "v0.93.0" }
 pod-lab = { git = "https://github.com/PodUtils/podcrates", tag = "v0.93.0" }

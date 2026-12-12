@@ -734,7 +734,7 @@ source = "git+https://github.com/PodUtils/podcrates?tag=v0.93.0#086843651c287c8f
 
 [[package]]
 name = "pods-cli"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "pod-manual",
  "pods-core",
@@ -742,21 +742,21 @@ dependencies = [
 
 [[package]]
 name = "pods-core"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "pod-core",
 ]
 
 [[package]]
 name = "pods-lab"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "pod-lab",
 ]
 
 [[package]]
 name = "pods-todo"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "pod-todo",
 ]

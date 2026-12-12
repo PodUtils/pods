@@ -24,7 +24,7 @@
 - Rust toolchain: 1.99. Workspace dependencies use podcrates v0.93.0,
   commit 086843651c287c8fa4301fa841af12ed305f2e7c.
 - Tailbridge default podnet: v0.4.0-beta.25.
-- Tailbridge default patched Tailscale: tailscale-ws-1.106.4.4.
+- Tailbridge default patched Tailscale: tailscale-ws-1.106.5.6.
 - Watcher source pin: 22d1a7557c982b8eb5bef5b8c0e030f5ac54f6ef.
   Session startup verifies its source digests. Issue sync remains pinned
   to podcrates v0.86.0.

@@ -4,7 +4,7 @@ LC_ALL=C
 export LC_ALL
 umask 077
 DEFAULT_PODNET_TAG=v0.4.0-beta.25
-DEFAULT_TAILSCALE_TAG=tailscale-ws-1.106.4.4
+DEFAULT_TAILSCALE_TAG=tailscale-ws-1.106.5.6
 PREFIX=
 COMMAND=install
 OPERAND=
@@ -63,7 +63,7 @@ Host commands: setup, install, install-ssh, install-stock, up, sh, ps,
 Use 'tailbridge host --help' for host options.
 
 Cloud commands keep the install-cloud-agent.sh interface.
-Fresh installs use podnet v0.4.0-beta.25 and tailscale-ws-1.106.4.4.
+Fresh installs use podnet v0.4.0-beta.25 and tailscale-ws-1.106.5.6.
 Installed and bundle versions stay selected. Use --latest to select new versions.
 Commands: install (default), prepare, plan, repair, start, stop, up,
           status, env, uninstall, hash FILE, version, skill,
