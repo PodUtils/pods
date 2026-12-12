@@ -43,11 +43,15 @@ stream for data. `host ps` needs a PowerShell default SSH shell. End a
 PowerShell script with `exit $LASTEXITCODE` to return a native program's
 status. Report the remote exit status. SSH failures use 255.
 
-For a file transfer, use the SSH configuration from the profile.
+To switch targets, export the new profile directory and run `host doctor`.
+For a direct file transfer, load the selected profile in a subshell.
+Its exports then end with the transfer.
 
 ```sh
-. "$TAILBRIDGE_HOST_PREFIX/env"
-sftp -F "$BRIDGE_SSH_CONFIG" host
+(
+  . "$TAILBRIDGE_HOST_PREFIX/env" || exit 1
+  sftp -F "$BRIDGE_SSH_CONFIG" host
+)
 ```
 
 SCP and rsync can use the same configuration. For a read-only mount,
@@ -110,7 +114,8 @@ and the requested service separately.
 
 The installer uses reviewed versions by default. Use `--latest` to
 resolve current releases. For offline installation, use
-`--offline --bundle DIR` with an independent `--lock-sha256 HEX` pin. Enrollment
+`--offline --bundle DIR` with an independent `--lock-sha256 HEX` pin.
+Use `cloud plan` with the same options to verify the bundle first. Enrollment
 still needs network access. Use `--require-signature` for publisher
 verification.
 

@@ -12,7 +12,8 @@
 - Tailbridge is a self-contained script. Its skill, manual, platform
   guide, feature map and upstream contract are embedded.
 - GitHub issues #1 through #6 and PR #7 are mapped in TODO/issues.md
-  and TODO/github.txt. T-011 covers startup and platform SSH. The real
+  and TODO/github.txt. T-011 covers startup and platform SSH. T-012
+  covers profile switching, offline planning and Windows setup. The
   loopback and native daemon tests are in docs/tailbridge-validation.md.
 - No pods release is published. Release and publish workflows have
   separate dry-run paths. Crates.io publication is disabled.
@@ -61,4 +62,6 @@ Runtime shim issues and release-removal checks are in
 docs/tailbridge-upstream.md.
 COORD-003 in GitHub #5 requests independent beta QA at the immutable
 baseline. Keep implementation ownership here. Confirmed reports and
-immutable fix/retest targets use GitHub issues.
+immutable fix/retest targets use GitHub issues. The restricted host
+confirmed the early socket failure. The private mailbox exchange needs
+a connected coordinator and its own SSH access.

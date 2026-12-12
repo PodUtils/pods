@@ -173,15 +173,21 @@ configure_up(){
     log "connected as $HOSTNAME_SAVED"
 }
 stage_release(){
-    awk -F '\t' '$1=="arch"||$1=="podnet"||$1=="tailscale"||$1=="binary"{print}' "$PAYLOAD/manifest.tsv" | sort > "$WORK/release-identity"
+    awk -F '\t' '$1=="arch"||$1=="podnet"||$1=="tailscale"||$1=="binary"{print}' "$PAYLOAD/manifest.tsv" > "$WORK/release-input" || die 'cannot read release identity'
+    sort "$WORK/release-input" > "$WORK/release-identity" || die 'cannot sort release identity'
     NEW_ACTIVE=$(sha256 "$WORK/release-identity")
     valid_sha "$NEW_ACTIVE" || die 'cannot calculate release identity'
     NEW_RELEASE=$PREFIX/releases/$NEW_ACTIVE
     if [ ! -d "$NEW_RELEASE" ];then
+        mkdir "$PREFIX/releases/.stage.$$" || die 'cannot stage installation'
         sr_stage=$PREFIX/releases/.stage.$$
-        mkdir "$sr_stage" || die 'cannot stage installation'
-        cp -R "$PAYLOAD/." "$sr_stage/" || die 'cannot copy payload'
-        mkdir "$sr_stage/bin" || die 'cannot stage binary directory'
+        mkdir "$sr_stage/bin" "$sr_stage/podnet" "$sr_stage/tailscale" || die 'cannot stage release directories'
+        # A bundle can share a directory with unrelated private files.
+        cp "$PAYLOAD/BUNDLE.sha256" "$sr_stage/" || die 'cannot stage release lock'
+        while read -r sr_digest sr_path;do
+            cp "$PAYLOAD/$sr_path" "$sr_stage/$sr_path" || die 'cannot stage release file'
+            verify "$sr_stage/$sr_path" "$sr_digest"
+        done < "$WORK/lock-records"
         while read -r sr_bin sr_source sr_sha;do
             verify "$sr_stage/$sr_source" "$sr_sha"
             chmod 700 "$sr_stage/$sr_source" || die 'cannot make binary executable'
@@ -193,6 +199,7 @@ stage_release(){
             [ -s "$WORK/version-$sr_bin" ] || die 'empty binary version output'
         done < "$WORK/binary-records"
         mv "$sr_stage" "$NEW_RELEASE" || die 'cannot commit staged release'
+        sr_stage=
     else
         while read -r sr_bin sr_source sr_sha;do verify "$NEW_RELEASE/bin/$sr_bin" "$sr_sha";done < "$WORK/binary-records"
     fi
@@ -236,6 +243,7 @@ rollback(){
 cleanup(){
     cl_rc=$?
     trap - 0
+    if [ "${sr_stage:-}" = "$PREFIX/releases/.stage.$$" ];then rm -rf "$sr_stage";fi
     if [ "$COMMAND" = _daemon ] && [ "$cl_rc" -ne 0 ] && [ -d "$PREFIX/run" ];then
         printf '%s\n' supervisor > "$PREFIX/run/start-failure"
     fi

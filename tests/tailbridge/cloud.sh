@@ -219,7 +219,10 @@ t_conflicts(){
 t_prepare(){ sh "$SCRIPT" prepare --output "$T/bundle" > "$T/prepared";test -f "$T/bundle/BUNDLE.sha256"; }
 t_offline_install(){
     before=$(count_requests)
+    : > "$T/bundle/unrelated"
     sh "$SCRIPT" --bundle "$T/bundle" --offline --prefix "$T/node" --persistence none --no-login
+    test ! -e "$T/node/releases/$(cat "$T/node/active")/unrelated"
+    rm "$T/bundle/unrelated"
     [ "$(count_requests)" = "$before" ]
     test -f "$T/node/state/tailscaled.state"
 }

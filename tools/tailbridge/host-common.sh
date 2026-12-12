@@ -130,10 +130,32 @@ tb_host_defaults() {
     TBH_TS=${TAILBRIDGE_TAILSCALE_BIN:-tailscale}; TBH_SSH=${BRIDGE_SSH_BIN:-${BRIDGE_SSH:-ssh}}
     TBH_AUTH=${BRIDGE_SSH_AUTH:-key}; TBH_KEY=; TBH_HOSTKEY=; TBH_TOFU=0
     TBH_CONFIG=${BRIDGE_SSH_CONFIG:-}
+    TBH_EXPLICIT_SSH=0; TBH_EXPLICIT_SOCKET=0; TBH_EXPLICIT_MOUNT=0
     TBH_PORT=${BRIDGE_SSH_PORT-22}; TBH_MUX=${BRIDGE_SSH_MUX-1}
     TBH_PROXY=${BRIDGE_CONNECT_PROXY:-}; TBH_AUTHKEY=; TBH_TAG=${BRIDGE_TAG:-tag:cloud-agents}
     TBH_MOUNT_PATH=${BRIDGE_MOUNT_PATH:-}; TBH_MOUNT_DIR=${BRIDGE_MOUNT_DIR:-${BRIDGE_MNT:-}}
     TBH_HEALTH=${BRIDGE_HEALTH:-0}; TBH_PQ=1; TBH_ACCEPT_ROUTES=${BRIDGE_ACCEPT_ROUTES:-false}
+}
+tb_host_scope() {
+    # Older env files identify their profile through the generated config path.
+    tb_hsc_source=${TAILBRIDGE_ENV_PREFIX:-}
+    case $TBH_CONFIG in
+        */ssh_config)
+            tb_hsc_dir=${TBH_CONFIG%/*}
+            if [ -f "$tb_hsc_dir/profile" ] || [ -f "$tb_hsc_dir/env" ]; then
+                tb_hsc_source=$tb_hsc_dir
+            fi;;
+    esac
+    [ -n "$tb_hsc_source" ] && [ "$tb_hsc_source" != "$TBH_PREFIX" ] || return 0
+    # Explicit setup arguments and independent external configs still apply.
+    if [ "$TBH_CONFIG" = "$tb_hsc_source/ssh_config" ]; then
+        TBH_CONFIG=
+        unset BRIDGE_SSH_CONFIG
+    fi
+    [ "$TBH_EXPLICIT_SSH" -eq 1 ] || TBH_SSH=${BRIDGE_SSH_BIN:-ssh}
+    [ "$TBH_EXPLICIT_SOCKET" -eq 1 ] || TBH_SOCKET=
+    [ "$TBH_EXPLICIT_MOUNT" -eq 1 ] || TBH_MOUNT_DIR=${BRIDGE_MOUNT_DIR:-}
+    unset BRIDGE_SSH BRIDGE_SOCKET BRIDGE_MNT TAILBRIDGE_ENV_PREFIX
 }
 tb_host_parse() {
     while [ "$#" -gt 0 ]; do
@@ -151,11 +173,11 @@ tb_host_parse() {
         case $1 in
             --port) TBH_PORT=$2;;
             --prefix) TBH_PREFIX=$2;; --target) TBH_TARGET=$2;; --user) TBH_USER=$2;;
-            --transport) TBH_TRANSPORT=$2;; --socket) TBH_SOCKET=$2;; --tailscale) TBH_TS=$2;;
-            --ssh) TBH_SSH=$2;; --ssh-auth) TBH_AUTH=$2;; --key-file) TBH_KEY=$2;;
+            --transport) TBH_TRANSPORT=$2;; --socket) TBH_SOCKET=$2; TBH_EXPLICIT_SOCKET=1;; --tailscale) TBH_TS=$2;;
+            --ssh) TBH_SSH=$2; TBH_EXPLICIT_SSH=1;; --ssh-auth) TBH_AUTH=$2;; --key-file) TBH_KEY=$2;;
             --host-key-file) TBH_HOSTKEY=$2;; --connect-proxy) TBH_PROXY=$2;;
             --auth-key-file) TBH_AUTHKEY=$2;; --tag) TBH_TAG=$2;;
-            --mount-path) TBH_MOUNT_PATH=$2;; --mount-dir) TBH_MOUNT_DIR=$2;;
+            --mount-path) TBH_MOUNT_PATH=$2;; --mount-dir) TBH_MOUNT_DIR=$2; TBH_EXPLICIT_MOUNT=1;;
             *) tb_host_error 'unknown setup option'; return 2;;
         esac
         shift 2
@@ -170,6 +192,7 @@ tb_host_save() {
     mv "$TBH_PREFIX/profile.new" "$TBH_PREFIX/profile"
 }
 tb_host_load() {
+    tb_host_scope
     tb_host_path "$TBH_PREFIX" || { tb_host_error 'profile path must be an absolute safe path'; return 2; }
     tb_host_ancestors "$TBH_PREFIX" || return 1
     tb_hl_uid=$(id -u) || return 1
@@ -189,6 +212,7 @@ tb_host_load() {
 }
 tb_host_env() {
     printf 'export TAILBRIDGE_HOST_PREFIX='; tb_host_quote "$TBH_PREFIX"; printf '\n'
+    printf 'export TAILBRIDGE_ENV_PREFIX='; tb_host_quote "$TBH_PREFIX"; printf '\n'
     printf 'export BRIDGE_SSH_CONFIG='; tb_host_quote "${TBH_CONFIG:-$TBH_PREFIX/ssh_config}"; printf '\n'
     printf 'export BRIDGE_SSH='; tb_host_quote "$TBH_SSH"; printf '\n'
     printf 'export BRIDGE_SOCKET='; tb_host_quote "$TBH_SOCKET"; printf '\n'

@@ -48,11 +48,15 @@ stream for data. `host ps` needs a PowerShell default SSH shell. End a
 PowerShell script with `exit $LASTEXITCODE` to return a native program's
 status. Report the remote exit status. SSH failures use 255.
 
-For a file transfer, use the SSH configuration from the profile.
+To switch targets, export the new profile directory and run `host doctor`.
+For a direct file transfer, load the selected profile in a subshell.
+Its exports then end with the transfer.
 
 ```sh
-. "$TAILBRIDGE_HOST_PREFIX/env"
-sftp -F "$BRIDGE_SSH_CONFIG" host
+(
+  . "$TAILBRIDGE_HOST_PREFIX/env" || exit 1
+  sftp -F "$BRIDGE_SSH_CONFIG" host
+)
 ```
 
 SCP and rsync can use the same configuration. For a read-only mount,
@@ -115,7 +119,8 @@ and the requested service separately.
 
 The installer uses reviewed versions by default. Use `--latest` to
 resolve current releases. For offline installation, use
-`--offline --bundle DIR` with an independent `--lock-sha256 HEX` pin. Enrollment
+`--offline --bundle DIR` with an independent `--lock-sha256 HEX` pin.
+Use `cloud plan` with the same options to verify the bundle first. Enrollment
 still needs network access. Use `--require-signature` for publisher
 verification.
 
@@ -182,7 +187,13 @@ sh "$TAILBRIDGE" --help
 sh "$TAILBRIDGE" host --help
 sh "$TAILBRIDGE" man
 sh "$TAILBRIDGE" man platforms
+sh "$TAILBRIDGE" man features
+sh "$TAILBRIDGE" man patches
 ```
+
+The standalone file contains all four pages. For a reference to
+`tailbridge.md`, use `man`. For the platform, feature and upstream
+pages, use `man platforms`, `man features` and `man patches`.
 
 To install the [agent skill](../skills/tailbridge/SKILL.md) for a project,
 run these commands in its root. The second command replaces the skill file.
@@ -278,8 +289,14 @@ independent publisher signature.
 
 ```sh
 sh "$TAILBRIDGE" cloud prepare --latest --output ./payload
+sh "$TAILBRIDGE" cloud plan --offline --bundle ./payload
 sh ./payload/tailbridge cloud --offline --bundle ./payload --no-login
 ```
+
+The offline plan verifies the bundle and prints the selected architecture
+and versions. It needs no download or node directory. Add
+`--lock-sha256 HEX` to check an independent lock digest. Use the same
+digest when installing.
 
 Preparation does not start a node. A payload contains no node identity or
 credentials. Preserve the complete directory and its independent lock
@@ -406,15 +423,19 @@ the selected private socket. Platform mode uses the explicit CONNECT
 proxy, or the application's existing permitted network environment. It
 does not replace global proxy variables. Pass a bounded request timeout.
 
-`host env` prints the selected profile exports. Source the private `env`
-file in a fresh shell when direct SSH, SFTP, SCP or rsync needs it:
+`host env` prints the selected profile exports. To switch profiles,
+set `TAILBRIDGE_HOST_PREFIX` to the next profile and run `host doctor`.
+Direct SSH programs read their own arguments. Load the exports in a
+subshell to keep them local to one transfer. Choose the command you need.
 
 ```sh
-. "$TAILBRIDGE_HOST_PREFIX/env"
-"$BRIDGE_SSH" -F "$BRIDGE_SSH_CONFIG" host
-sftp -F "$BRIDGE_SSH_CONFIG" host
-scp -F "$BRIDGE_SSH_CONFIG" ./input host:input
-rsync -e "$BRIDGE_SSH -F $BRIDGE_SSH_CONFIG" ./input host:input
+(
+  . "$TAILBRIDGE_HOST_PREFIX/env" || exit 1
+  "$BRIDGE_SSH" -F "$BRIDGE_SSH_CONFIG" host
+  sftp -F "$BRIDGE_SSH_CONFIG" host
+  scp -F "$BRIDGE_SSH_CONFIG" ./input host:input
+  rsync -e "$BRIDGE_SSH -F $BRIDGE_SSH_CONFIG" ./input host:input
+)
 ```
 
 Profile paths must be absolute and use safe POSIX path characters. Keep
@@ -592,31 +613,119 @@ HTTPS GET does not prove Tailscale control/Noise or SSH compatibility.
 
 ## Windows host
 
-Install OpenSSH Server on Windows. Add native Tailscale for a tailnet
-route. Select a Windows account with the permissions for the task.
+Use [Microsoft's OpenSSH setup guide](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_install_firstuse)
+to install OpenSSH Server. Use native Tailscale for a tailnet route.
+Keep a separate way to administer the server during setup. Limit firewall
+rules and tailnet grants to the required sources and ports. Limit SSH
+login to the intended accounts. For LAN access, advertise and approve
+only the required subnet route and service grant. This tool does not
+change routes, forwarding sysctls or policy.
 
-Check `sshd` service status and the selected OpenSSH distribution. Windows
-inbox OpenSSH and Win32-OpenSSH can have different algorithms. A client
-must support the host's host-key type. For ML-DSA, verify support with
-`ssh -Q key` and `ssh-keygen` on both machines. Match portable client and
-Windows server versions when the chosen key format requires it.
+### Verify the server
 
-Obtain the public host key from the administrator-controlled host key
-directory. Copy only its public line to the trusted host-key file. Keep
-the agent's private user key in a private secret file. Add its public key
-to the intended account's authorized keys. Windows administrator accounts
-can use the separate administrators authorized-keys file. Apply the
-documented Windows ACLs. Keep the private host key on the server.
+Use a trusted server console. Check the service and its executable
+in PowerShell. The first service start generates missing default host
+keys. Check the active configuration for custom paths. The default
+configuration file is `%ProgramData%\ssh\sshd_config`.
 
-For `host ps`, configure a supported PowerShell default shell for OpenSSH.
-Check the shell with `host ps 'Get-Date'`. `host ps` assumes PowerShell command
-syntax. It does not force PowerShell on an unknown server shell.
+```powershell
+Get-Service sshd
+(Get-CimInstance Win32_Service -Filter "Name='sshd'").PathName
+ssh-keygen.exe -lf "$env:ProgramData\ssh\ssh_host_ed25519_key.pub" -E sha256
+```
 
-Restrict the host firewall and tailnet grants to the intended source tag,
-destination account and TCP ports. If LAN service access is needed, the
-operator must advertise and approve the exact subnet route and service
-grant. This tool does not change routes, forwarding sysctls or policy.
-Keep the host's existing remote administration recovery path.
+The example uses the default Ed25519 public host key. For another
+`HostKey`, use its matching `.pub` file. Keep the private key on the
+server. Transfer the public file to the client through a trusted channel.
+Set `TRUSTED_HOST_KEY_FILE` to the client copy. In the client POSIX shell,
+run this check.
+
+```sh
+ssh-keygen -lf "$TRUSTED_HOST_KEY_FILE" -E sha256
+```
+
+Compare the SHA256 fingerprint with the server console value. Stop on
+a mismatch. Pass the file with one public key line to `--host-key-file`.
+A fingerprint or a `known_hosts` record has the wrong format.
+
+Windows inbox OpenSSH and Win32-OpenSSH can support different algorithms.
+Check the selected versions. For ML-DSA, check `ssh -Q key` and
+`ssh-keygen` support at both ends. Check the separate
+[key exchange requirements](tailbridge.md#choose-ssh-authentication).
+
+### Authorize the client
+
+Prefer a dedicated standard account. Keep the private login key on the
+client. Follow [Microsoft's key deployment instructions](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_keymanagement)
+to append its public key as one line. Preserve existing entries.
+Check `AuthorizedKeysFile` and the applicable `Match` block first.
+
+| Account | Default file on the server |
+| --- | --- |
+| Standard | `%USERPROFILE%\.ssh\authorized_keys` in the login account's profile |
+| Member of Administrators | `%ProgramData%\ssh\administrators_authorized_keys` |
+
+The administrator file is shared. A key there can grant access to other
+administrator accounts. Check only the applicable file. For a standard
+account, run these read-only checks as that user. Check the owner and
+permissions. Other ordinary users must have no write access to the
+directory or file.
+
+```powershell
+$dir = "$env:USERPROFILE\.ssh"
+Get-Acl -LiteralPath $dir, "$dir\authorized_keys" | Format-List Owner,AccessToString
+```
+
+For the shared file, check the access control list (ACL) in elevated
+PowerShell. Only SYSTEM and the local Administrators group can have
+entries. SYSTEM needs full control. Check inherited entries too.
+
+```powershell
+icacls.exe "$env:ProgramData\ssh\administrators_authorized_keys"
+```
+
+### Set the shell for `host ps`
+
+`host ps` sends PowerShell syntax to the default SSH shell. It cannot
+select the shell on the server. If PowerShell is already the default,
+go to the client test. Otherwise, review
+[Microsoft's server configuration guide](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh-server-configuration).
+The change affects all users of the default SSH shell. It can break
+commands that require `cmd.exe`. Schedule the restart with other users.
+It can interrupt SSH access.
+
+In elevated PowerShell on the server, record the old value or its absence.
+Check that the Windows PowerShell executable exists.
+
+```powershell
+$reg = 'HKLM:\SOFTWARE\OpenSSH'
+(Get-Item -LiteralPath $reg).GetValue('DefaultShell')
+$shell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+Get-Item -LiteralPath $shell -ErrorAction Stop
+```
+
+Use the same console for the change. Check that the returned path
+matches the executable and that the service reports `Running`.
+
+```powershell
+New-ItemProperty -Path $reg -Name DefaultShell -PropertyType String `
+    -Value $shell -Force -ErrorAction Stop
+Get-ItemPropertyValue -Path $reg -Name DefaultShell
+Restart-Service sshd -ErrorAction Stop
+Get-Service sshd
+```
+
+From a POSIX client, run [client setup](tailbridge.md#set-up-a-client)
+with `--health` to start a new connection. A successful login alone
+does not check the shell. Check for a PowerShell version and a date.
+
+```sh
+sh "$TAILBRIDGE" host ps '$PSVersionTable.PSVersion.ToString()'
+sh "$TAILBRIDGE" host ps 'Get-Date'
+```
+
+To undo the change, restore the old string. If the value was absent,
+remove only the `DefaultShell` property. Restart `sshd` from the console.
 
 ## Linux or macOS host
 
@@ -635,10 +744,48 @@ faults. Check each fault directly.
 
 ## Local clients
 
-Use native `ssh.exe` or Tailscale on Windows to reach an existing host.
-Use Linux, such as WSL or a Linux VM, to install a private Linux node.
-Git Bash can display the standalone manual and skill. It does not supply
-the Linux daemon runtime. Use paths from the system running the command.
+### Windows client
+
+For the standalone script, use a Linux shell in WSL or a Linux VM.
+Check the route from that shell. Keep the private key and profile in
+the Linux home directory. Use Linux paths. Git Bash can display the
+manual and skill. It does not supply the Linux daemon runtime.
+
+Set the [client variables](tailbridge.md#set-up-a-client) in that shell.
+Set `TAILBRIDGE` to the standalone file. For an existing route, use
+the following commands. Use the server's SSH port in place of 22.
+
+```sh
+export TAILBRIDGE_HOST_PREFIX="$HOME/.local/share/bridge-work"
+sh "$TAILBRIDGE" host setup --transport platform \
+  --target "$TARGET" --port 22 --user "$TARGET_USER" \
+  --ssh-auth key --key-file "$PRIVATE_KEY_FILE" \
+  --host-key-file "$TRUSTED_HOST_KEY_FILE" --health
+sh "$TAILBRIDGE" host doctor
+```
+
+Check for `ok ssh`. For a POSIX server, try `sh "$TAILBRIDGE" host sh 'uname -s'`.
+For Windows, use the [PowerShell test](#set-the-shell-for-host-ps).
+For a private Linux node, follow [private node setup](tailbridge.md#use-a-private-node).
+
+For a separate native OpenSSH check, use Windows PowerShell. Set
+`$Target`, `$Port`, `$TargetUser` and `$KeyPath` there. Use a Windows
+path for the private login key. This example checks the Ed25519 host
+key. Compare the first fingerprint prompt with the trusted console
+value before acceptance. Stop on any mismatch.
+
+```powershell
+ssh.exe -o StrictHostKeyChecking=ask -o HostKeyAlgorithms=ssh-ed25519 `
+    -o PreferredAuthentications=publickey -o FingerprintHash=sha256 `
+    -o IdentitiesOnly=yes -i "$KeyPath" -p $Port -l "$TargetUser" "$Target" exit
+$LASTEXITCODE
+```
+
+Exit code 0 indicates a successful login and exit. Native OpenSSH uses
+its own configuration and host key store. This test does not check the
+WSL route or the tailbridge profile.
+
+### macOS client
 
 A macOS client can use native OpenSSH and platform transport. For bounded
 health checks, install GNU `timeout` or `gtimeout` with `--kill-after`
@@ -830,6 +977,7 @@ binaries and state. Neither uses `pods.lock`.
 | `BRIDGE_SOCKET` | Explicit own-node socket default. |
 | `BRIDGE_HTTP_PROXY` | Explicit loopback own-node HTTP proxy. |
 | `BRIDGE_SSH_CONFIG`, `BRIDGE_MNT` | Explicit external private SSH configuration and mount selection; `host env` exports the effective values. |
+| `TAILBRIDGE_ENV_PREFIX` | Source profile of generated exports. Switching profiles clears stale generated SSH, socket and mount settings. |
 | `BRIDGE_LAN_URL` | Service URL for the LAN health check. |
 | `BRIDGE_OPENSSH_SOURCE`, `BRIDGE_OPENSSH_VERSION` | Optional static-client source and version. |
 | `BRIDGE_PODNET`, `PODNET_VERSION` | The cloud payload supplies podnet. `host install` maps `PODNET_VERSION` unless `--podnet-tag` is explicit. No unchecked optional install script. |
@@ -1113,10 +1261,32 @@ tb_host_defaults() {
     TBH_TS=${TAILBRIDGE_TAILSCALE_BIN:-tailscale}; TBH_SSH=${BRIDGE_SSH_BIN:-${BRIDGE_SSH:-ssh}}
     TBH_AUTH=${BRIDGE_SSH_AUTH:-key}; TBH_KEY=; TBH_HOSTKEY=; TBH_TOFU=0
     TBH_CONFIG=${BRIDGE_SSH_CONFIG:-}
+    TBH_EXPLICIT_SSH=0; TBH_EXPLICIT_SOCKET=0; TBH_EXPLICIT_MOUNT=0
     TBH_PORT=${BRIDGE_SSH_PORT-22}; TBH_MUX=${BRIDGE_SSH_MUX-1}
     TBH_PROXY=${BRIDGE_CONNECT_PROXY:-}; TBH_AUTHKEY=; TBH_TAG=${BRIDGE_TAG:-tag:cloud-agents}
     TBH_MOUNT_PATH=${BRIDGE_MOUNT_PATH:-}; TBH_MOUNT_DIR=${BRIDGE_MOUNT_DIR:-${BRIDGE_MNT:-}}
     TBH_HEALTH=${BRIDGE_HEALTH:-0}; TBH_PQ=1; TBH_ACCEPT_ROUTES=${BRIDGE_ACCEPT_ROUTES:-false}
+}
+tb_host_scope() {
+    # Older env files identify their profile through the generated config path.
+    tb_hsc_source=${TAILBRIDGE_ENV_PREFIX:-}
+    case $TBH_CONFIG in
+        */ssh_config)
+            tb_hsc_dir=${TBH_CONFIG%/*}
+            if [ -f "$tb_hsc_dir/profile" ] || [ -f "$tb_hsc_dir/env" ]; then
+                tb_hsc_source=$tb_hsc_dir
+            fi;;
+    esac
+    [ -n "$tb_hsc_source" ] && [ "$tb_hsc_source" != "$TBH_PREFIX" ] || return 0
+    # Explicit setup arguments and independent external configs still apply.
+    if [ "$TBH_CONFIG" = "$tb_hsc_source/ssh_config" ]; then
+        TBH_CONFIG=
+        unset BRIDGE_SSH_CONFIG
+    fi
+    [ "$TBH_EXPLICIT_SSH" -eq 1 ] || TBH_SSH=${BRIDGE_SSH_BIN:-ssh}
+    [ "$TBH_EXPLICIT_SOCKET" -eq 1 ] || TBH_SOCKET=
+    [ "$TBH_EXPLICIT_MOUNT" -eq 1 ] || TBH_MOUNT_DIR=${BRIDGE_MOUNT_DIR:-}
+    unset BRIDGE_SSH BRIDGE_SOCKET BRIDGE_MNT TAILBRIDGE_ENV_PREFIX
 }
 tb_host_parse() {
     while [ "$#" -gt 0 ]; do
@@ -1134,11 +1304,11 @@ tb_host_parse() {
         case $1 in
             --port) TBH_PORT=$2;;
             --prefix) TBH_PREFIX=$2;; --target) TBH_TARGET=$2;; --user) TBH_USER=$2;;
-            --transport) TBH_TRANSPORT=$2;; --socket) TBH_SOCKET=$2;; --tailscale) TBH_TS=$2;;
-            --ssh) TBH_SSH=$2;; --ssh-auth) TBH_AUTH=$2;; --key-file) TBH_KEY=$2;;
+            --transport) TBH_TRANSPORT=$2;; --socket) TBH_SOCKET=$2; TBH_EXPLICIT_SOCKET=1;; --tailscale) TBH_TS=$2;;
+            --ssh) TBH_SSH=$2; TBH_EXPLICIT_SSH=1;; --ssh-auth) TBH_AUTH=$2;; --key-file) TBH_KEY=$2;;
             --host-key-file) TBH_HOSTKEY=$2;; --connect-proxy) TBH_PROXY=$2;;
             --auth-key-file) TBH_AUTHKEY=$2;; --tag) TBH_TAG=$2;;
-            --mount-path) TBH_MOUNT_PATH=$2;; --mount-dir) TBH_MOUNT_DIR=$2;;
+            --mount-path) TBH_MOUNT_PATH=$2;; --mount-dir) TBH_MOUNT_DIR=$2; TBH_EXPLICIT_MOUNT=1;;
             *) tb_host_error 'unknown setup option'; return 2;;
         esac
         shift 2
@@ -1153,6 +1323,7 @@ tb_host_save() {
     mv "$TBH_PREFIX/profile.new" "$TBH_PREFIX/profile"
 }
 tb_host_load() {
+    tb_host_scope
     tb_host_path "$TBH_PREFIX" || { tb_host_error 'profile path must be an absolute safe path'; return 2; }
     tb_host_ancestors "$TBH_PREFIX" || return 1
     tb_hl_uid=$(id -u) || return 1
@@ -1172,6 +1343,7 @@ tb_host_load() {
 }
 tb_host_env() {
     printf 'export TAILBRIDGE_HOST_PREFIX='; tb_host_quote "$TBH_PREFIX"; printf '\n'
+    printf 'export TAILBRIDGE_ENV_PREFIX='; tb_host_quote "$TBH_PREFIX"; printf '\n'
     printf 'export BRIDGE_SSH_CONFIG='; tb_host_quote "${TBH_CONFIG:-$TBH_PREFIX/ssh_config}"; printf '\n'
     printf 'export BRIDGE_SSH='; tb_host_quote "$TBH_SSH"; printf '\n'
     printf 'export BRIDGE_SOCKET='; tb_host_quote "$TBH_SOCKET"; printf '\n'
@@ -1871,6 +2043,7 @@ tb_host_setup() {
         printf '%s\n' 'tailbridge host: disabled by BRIDGE_MODE'; return 0
     fi
     tb_host_parse "$@" || { tb_hs_rc=$?; [ "$tb_hs_rc" -eq 3 ] && return 0; return "$tb_hs_rc"; }
+    tb_host_scope
     tb_host_options || return $?
     tb_host_path "$TBH_PREFIX" || { tb_host_error 'prefix must be an absolute safe path'; return 2; }
     tb_host_safe "$TBH_TARGET" && tb_host_safe "$TBH_USER" || { tb_host_error 'select a valid target and user'; return 2; }
@@ -1993,10 +2166,14 @@ tb_host_setup() {
     tb_host_save || return 1
     # shellcheck disable=SC2034
     TBH_CONFIG=$TBH_PREFIX/ssh_config
-    tb_host_env > "$TBH_PREFIX/env"
+    tb_host_env > "$TBH_PREFIX/env.new" && mv "$TBH_PREFIX/env.new" "$TBH_PREFIX/env" || return 1
     for tb_hs_f in "${BRIDGE_ENV_FILE:-}" "${CLAUDE_ENV_FILE:-}"; do
         [ -n "$tb_hs_f" ] || continue
-        while IFS= read -r tb_hs_line; do grep -qxF "$tb_hs_line" "$tb_hs_f" 2>/dev/null || printf '%s\n' "$tb_hs_line" >> "$tb_hs_f"; done < "$TBH_PREFIX/env"
+        # Keep exports together when a startup file selects A, then B, then A.
+        if [ -f "$tb_hs_f" ] && tail -n "$(awk 'END{print NR}' "$TBH_PREFIX/env")" "$tb_hs_f" | cmp -s - "$TBH_PREFIX/env"; then
+            continue
+        fi
+        { printf '\n'; cat "$TBH_PREFIX/env"; } >> "$tb_hs_f" || return 1
     done
     [ "$TBH_HEALTH" -eq 0 ] || tb_host_doctor || return 1
     if [ -n "$TBH_MOUNT_PATH" ] && [ "${BRIDGE_MOUNT:-1}" != 0 ]; then tb_host_mount || return 1; fi
@@ -2077,6 +2254,7 @@ REQUIRE_SIGNATURE=0
 WORK=
 LOCKED=0
 TRANSACTION=0
+sr_stage=
 HAD_INSTALL=0
 WAS_RUNNING=0
 CHILD=
@@ -2102,7 +2280,8 @@ Cloud commands keep the install-cloud-agent.sh interface.
 Fresh installs use podnet v0.4.0-beta.25 and tailscale-ws-1.106.4.4.
 Installed and bundle versions stay selected. Use --latest to select new versions.
 Commands: install (default), prepare, plan, repair, start, stop, up,
-          status, env, uninstall, hash FILE, version, skill, man
+          status, env, uninstall, hash FILE, version, skill,
+          man [platforms|features|patches]
   --prefix DIR              private node directory (root/rootless defaults)
   --latest                  force live latest releases, fresh checksum manifests
   --refresh-checksums        refresh manifests for selected/bundled/installed tags
@@ -2110,7 +2289,7 @@ Commands: install (default), prepare, plan, repair, start, stop, up,
   --podnet-tag TAG           select a published podnet version (betas supported)
   --tailscale-tag TAG        select a patched tailscale-ws numeric version
   --bundle DIR              use a pinned, relocatable payload bundle
-  --offline                 prohibit download/lookup; requires --bundle for install
+  --offline                 no downloads. Use --bundle for install or plan.
   --lock-sha256 HEX          trusted SHA-256 pin of bundle/BUNDLE.sha256
   --output DIR              prepare destination (must not exist)
   --arch ARCH               prepare/plan architecture; install is native only
@@ -2410,7 +2589,8 @@ write_bundle_lock(){
     (cd "$PAYLOAD" || exit 1
         printf '%s\n' manifest.tsv install-cloud-agent.sh tailbridge
         find podnet tailscale -type f -print
-    ) | LC_ALL=C sort > "$WORK/lock-names" || die 'cannot enumerate bundle'
+    ) > "$WORK/lock-input" || die 'cannot enumerate bundle'
+    sort "$WORK/lock-input" > "$WORK/lock-names" || die 'cannot enumerate bundle'
     : > "$PAYLOAD/BUNDLE.sha256"
     while IFS= read -r wb_name;do
         wb_sha=$(sha256 "$PAYLOAD/$wb_name") || die 'cannot hash bundle'
@@ -2427,9 +2607,14 @@ prepare_payload(){
     cp "$SELF" "$PAYLOAD/tailbridge" || die 'cannot include tailbridge'
     write_bundle_lock
 }
-manifest_value(){ awk -F '\t' -v key="$2" '$1==key{n++;v=$2}END{if(n==1)print v;else exit 1}' "$1/manifest.tsv"; }
+bundle_file(){
+    [ ! -L "$1" ] && [ -f "$1" ] && [ -r "$1" ] || die "missing or unsafe bundle file: $1"
+}
+manifest_value(){
+    bundle_file "$1/manifest.tsv"
+    awk -F '\t' -v key="$2" '$1==key{n++;v=$2}END{if(n==1)print v;else exit 1}' "$1/manifest.tsv"
+}
 load_bundle_tags(){
-    [ -f "$1/manifest.tsv" ] || die 'bundle has no manifest.tsv'
     PODNET_TAG=$(manifest_value "$1" podnet) || die 'invalid podnet tag record'
     TAILSCALE_TAG=$(manifest_value "$1" tailscale) || die 'invalid Tailscale tag record'
     valid_tag "$PODNET_TAG" && valid_ts_tag "$TAILSCALE_TAG" || die 'invalid bundle version selection'
@@ -2437,27 +2622,43 @@ load_bundle_tags(){
 verify_bundle(){
     vb_dir=$1
     [ ! -L "$vb_dir" ] && [ -d "$vb_dir" ] || die 'bundle directory must not be a symlink'
-    [ "$(manifest_value "$vb_dir" schema)" = 2 ] || die 'bundle schema mismatch'
-    [ "$(manifest_value "$vb_dir" arch)" = "$ARCH" ] || die 'bundle architecture mismatch'
-    load_bundle_tags "$vb_dir"
-    [ -f "$vb_dir/BUNDLE.sha256" ] && [ ! -L "$vb_dir/BUNDLE.sha256" ] || die 'bundle lock missing/unsafe'
+    bundle_file "$vb_dir/manifest.tsv"
+    bundle_file "$vb_dir/BUNDLE.sha256"
+    for vb_group in podnet tailscale;do
+        [ ! -L "$vb_dir/$vb_group" ] && [ -d "$vb_dir/$vb_group" ] || die 'missing or unsafe bundle directory'
+    done
     [ -z "$LOCK_SHA" ] || verify "$vb_dir/BUNDLE.sha256" "$LOCK_SHA"
+    [ "$(manifest_value "$vb_dir" arch)" = "$ARCH" ] || die 'bundle architecture mismatch'
     printf '%s\n' manifest.tsv install-cloud-agent.sh podnet/release.json podnet/SHA256SUMS podnet/SHA256SUMS.sigstore.json \
         "podnet/podnet-$RUST_ARCH" tailscale/release.json tailscale/SHA256SUMS tailscale/SHA256SUMS.sigstore.json \
-        "tailscale/tailscale-$ARCH-Linux-full" "tailscale/tailscaled-$ARCH-Linux-full" > "$WORK/expected-list"
+        "tailscale/tailscale-$ARCH-Linux-full" "tailscale/tailscaled-$ARCH-Linux-full" > "$WORK/expected-list" || die 'cannot write bundle inventory'
     # Old bundles have only the compatibility name.
     if [ -e "$vb_dir/tailbridge" ] || [ -L "$vb_dir/tailbridge" ];then
-        printf '%s\n' tailbridge >> "$WORK/expected-list"
+        printf '%s\n' tailbridge >> "$WORK/expected-list" || die 'cannot write bundle inventory'
     fi
-    sort "$WORK/expected-list" > "$WORK/expected-files"
-    awk 'NF!=2||length($1)!=64||$1~/[^0-9a-f]/{exit 1}{print $2}' "$vb_dir/BUNDLE.sha256" | sort > "$WORK/actual-files"
-    cmp -s "$WORK/expected-files" "$WORK/actual-files" || die 'bundle file inventory mismatch'
+    # Print complete lines so read also checks a last digest without a newline.
+    awk '
+        NR==FNR {needed[$0]=1;left++;next}
+        NF!=2 || length($1)!=64 || $1~/[^0-9a-f]/ || !needed[$2] {exit 1}
+        {needed[$2]=0;left--;print $1,$2}
+        END {if(left)exit 1}
+    ' "$WORK/expected-list" "$vb_dir/BUNDLE.sha256" > "$WORK/lock-records" || die 'bundle file inventory mismatch'
     while read -r vb_sha vb_path;do
-        [ ! -L "$vb_dir/$vb_path" ] || die 'bundle symlink refused'
-        case $vb_path in podnet/*) [ ! -L "$vb_dir/podnet" ] || die 'bundle directory symlink refused';;
-            tailscale/*) [ ! -L "$vb_dir/tailscale" ] || die 'bundle directory symlink refused';; esac
+        bundle_file "$vb_dir/$vb_path"
         verify "$vb_dir/$vb_path" "$vb_sha"
-    done < "$vb_dir/BUNDLE.sha256"
+    done < "$WORK/lock-records"
+    awk -F '\t' '
+        $1~/^(schema|arch|podnet|tailscale)$/ {
+            if(NF!=2 || $2=="" || seen[$1]++)exit 1
+            next
+        }
+        $1!="binary" || NF!=4 || $2=="" || $3=="" || ($2 $3) ~ /[[:space:]]/ || binary[$2]++ {exit 1}
+        length($4)!=64 || $4~/[^0-9a-f]/ {exit 1}
+        {print $2,$3,$4;bins++}
+        END {if(bins!=3 || NR!=7)exit 1}
+    ' "$vb_dir/manifest.tsv" > "$WORK/binary-records" || die 'invalid bundle manifest'
+    [ "$(manifest_value "$vb_dir" schema)" = 2 ] || die 'bundle schema mismatch'
+    load_bundle_tags "$vb_dir"
     for vb_group in podnet tailscale;do
         case $vb_group in podnet) vb_repo=PodUtils/podnet;vb_tag=$PODNET_TAG;; tailscale) vb_repo=PodUtils/static-pkgs;vb_tag=$TAILSCALE_TAG;; esac
         json_parse "$vb_dir/$vb_group/release.json" "$WORK/bundle-release.tsv"
@@ -2466,8 +2667,6 @@ verify_bundle(){
         [ -n "$vb_published" ] && [ "$vb_published" != null ] || die 'unpublished bundled release'
         if [ "$REQUIRE_SIGNATURE" -eq 1 ];then check_signature "$vb_dir/$vb_group" "$vb_repo" "$vb_tag" offline;fi
     done
-    awk -F '\t' '$1=="binary"{if(NF!=4)exit 1;print $2 " " $3 " " $4}' "$vb_dir/manifest.tsv" | sort > "$WORK/binary-records"
-    [ "$(wc -l < "$WORK/binary-records" | tr -d ' ')" = 3 ] || die 'bundle needs exactly three binaries'
     while read -r vb_bin vb_file vb_sha;do
         case $vb_bin:$vb_file in
             "podnet:podnet/podnet-$RUST_ARCH"|"tailscale:tailscale/tailscale-$ARCH-Linux-full"|"tailscaled:tailscale/tailscaled-$ARCH-Linux-full") :;;
@@ -2477,7 +2676,6 @@ verify_bundle(){
         vb_source_sha=$(checksum_entry "$vb_dir/${vb_file%%/*}/SHA256SUMS" "${vb_file#*/}") || die 'bundle source checksum missing'
         [ "$vb_source_sha" = "$vb_sha" ] || die 'bundle manifest/source checksum disagreement'
     done < "$WORK/binary-records"
-    [ "$(awk '{print $1}' "$WORK/binary-records" | sort -u | wc -l | tr -d ' ')" = 3 ] || die 'duplicate bundle binary'
 }
 acquire_lock(){
     OWN_ID=$(identity $$) || die 'Linux /proc process identity is required'
@@ -2993,15 +3191,21 @@ configure_up(){
     log "connected as $HOSTNAME_SAVED"
 }
 stage_release(){
-    awk -F '\t' '$1=="arch"||$1=="podnet"||$1=="tailscale"||$1=="binary"{print}' "$PAYLOAD/manifest.tsv" | sort > "$WORK/release-identity"
+    awk -F '\t' '$1=="arch"||$1=="podnet"||$1=="tailscale"||$1=="binary"{print}' "$PAYLOAD/manifest.tsv" > "$WORK/release-input" || die 'cannot read release identity'
+    sort "$WORK/release-input" > "$WORK/release-identity" || die 'cannot sort release identity'
     NEW_ACTIVE=$(sha256 "$WORK/release-identity")
     valid_sha "$NEW_ACTIVE" || die 'cannot calculate release identity'
     NEW_RELEASE=$PREFIX/releases/$NEW_ACTIVE
     if [ ! -d "$NEW_RELEASE" ];then
+        mkdir "$PREFIX/releases/.stage.$$" || die 'cannot stage installation'
         sr_stage=$PREFIX/releases/.stage.$$
-        mkdir "$sr_stage" || die 'cannot stage installation'
-        cp -R "$PAYLOAD/." "$sr_stage/" || die 'cannot copy payload'
-        mkdir "$sr_stage/bin" || die 'cannot stage binary directory'
+        mkdir "$sr_stage/bin" "$sr_stage/podnet" "$sr_stage/tailscale" || die 'cannot stage release directories'
+        # A bundle can share a directory with unrelated private files.
+        cp "$PAYLOAD/BUNDLE.sha256" "$sr_stage/" || die 'cannot stage release lock'
+        while read -r sr_digest sr_path;do
+            cp "$PAYLOAD/$sr_path" "$sr_stage/$sr_path" || die 'cannot stage release file'
+            verify "$sr_stage/$sr_path" "$sr_digest"
+        done < "$WORK/lock-records"
         while read -r sr_bin sr_source sr_sha;do
             verify "$sr_stage/$sr_source" "$sr_sha"
             chmod 700 "$sr_stage/$sr_source" || die 'cannot make binary executable'
@@ -3013,6 +3217,7 @@ stage_release(){
             [ -s "$WORK/version-$sr_bin" ] || die 'empty binary version output'
         done < "$WORK/binary-records"
         mv "$sr_stage" "$NEW_RELEASE" || die 'cannot commit staged release'
+        sr_stage=
     else
         while read -r sr_bin sr_source sr_sha;do verify "$NEW_RELEASE/bin/$sr_bin" "$sr_sha";done < "$WORK/binary-records"
     fi
@@ -3056,6 +3261,7 @@ rollback(){
 cleanup(){
     cl_rc=$?
     trap - 0
+    if [ "${sr_stage:-}" = "$PREFIX/releases/.stage.$$" ];then rm -rf "$sr_stage";fi
     if [ "$COMMAND" = _daemon ] && [ "$cl_rc" -ne 0 ] && [ -d "$PREFIX/run" ];then
         printf '%s\n' supervisor > "$PREFIX/run/start-failure"
     fi
@@ -3169,11 +3375,17 @@ main(){
     emit_helpers
     if [ "$COMMAND" = hash ];then sha256 "$OPERAND";return;fi
     if [ "$COMMAND" = prepare ] || [ "$COMMAND" = plan ];then
-        [ "$OFFLINE" -eq 0 ] || die 'prepare/plan requires online mode'
-        [ -n "$TRANSPORT" ] || die 'curl or wget is required for downloads'
-        select_default_tags
+        if [ "$COMMAND" = plan ] && [ -n "$BUNDLE" ] && [ "$REFRESH_SUMS" -eq 0 ];then
+            verify_bundle "$BUNDLE"
+        else
+            [ "$COMMAND" != plan ] || [ "$OFFLINE" -eq 0 ] || die 'offline plan requires --bundle DIR'
+            [ "$OFFLINE" -eq 0 ] || die 'prepare requires online mode'
+            [ -n "$TRANSPORT" ] || die 'curl or wget is required for downloads'
+            if [ "$COMMAND" = plan ] && [ -n "$BUNDLE" ];then load_bundle_tags "$BUNDLE"
+            else select_default_tags;fi
+            if [ "$COMMAND" = plan ];then resolve_podnet;resolve_tailscale;fi
+        fi
         if [ "$COMMAND" = plan ];then
-            resolve_podnet;resolve_tailscale
             printf 'arch=%s\npodnet=%s\ntailscale=%s\nstate_changed=false\n' "$ARCH" "$PODNET_TAG" "$TAILSCALE_TAG"
             if [ "$FORCE_LATEST" -eq 1 ];then printf 'selection=latest\n';else printf 'selection=pinned\n';fi
         else

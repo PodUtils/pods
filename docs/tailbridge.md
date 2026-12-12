@@ -24,7 +24,13 @@ sh "$TAILBRIDGE" --help
 sh "$TAILBRIDGE" host --help
 sh "$TAILBRIDGE" man
 sh "$TAILBRIDGE" man platforms
+sh "$TAILBRIDGE" man features
+sh "$TAILBRIDGE" man patches
 ```
+
+The standalone file contains all four pages. For a reference to
+`tailbridge.md`, use `man`. For the platform, feature and upstream
+pages, use `man platforms`, `man features` and `man patches`.
 
 To install the [agent skill](../skills/tailbridge/SKILL.md) for a project,
 run these commands in its root. The second command replaces the skill file.
@@ -120,8 +126,14 @@ independent publisher signature.
 
 ```sh
 sh "$TAILBRIDGE" cloud prepare --latest --output ./payload
+sh "$TAILBRIDGE" cloud plan --offline --bundle ./payload
 sh ./payload/tailbridge cloud --offline --bundle ./payload --no-login
 ```
+
+The offline plan verifies the bundle and prints the selected architecture
+and versions. It needs no download or node directory. Add
+`--lock-sha256 HEX` to check an independent lock digest. Use the same
+digest when installing.
 
 Preparation does not start a node. A payload contains no node identity or
 credentials. Preserve the complete directory and its independent lock
@@ -248,15 +260,19 @@ the selected private socket. Platform mode uses the explicit CONNECT
 proxy, or the application's existing permitted network environment. It
 does not replace global proxy variables. Pass a bounded request timeout.
 
-`host env` prints the selected profile exports. Source the private `env`
-file in a fresh shell when direct SSH, SFTP, SCP or rsync needs it:
+`host env` prints the selected profile exports. To switch profiles,
+set `TAILBRIDGE_HOST_PREFIX` to the next profile and run `host doctor`.
+Direct SSH programs read their own arguments. Load the exports in a
+subshell to keep them local to one transfer. Choose the command you need.
 
 ```sh
-. "$TAILBRIDGE_HOST_PREFIX/env"
-"$BRIDGE_SSH" -F "$BRIDGE_SSH_CONFIG" host
-sftp -F "$BRIDGE_SSH_CONFIG" host
-scp -F "$BRIDGE_SSH_CONFIG" ./input host:input
-rsync -e "$BRIDGE_SSH -F $BRIDGE_SSH_CONFIG" ./input host:input
+(
+  . "$TAILBRIDGE_HOST_PREFIX/env" || exit 1
+  "$BRIDGE_SSH" -F "$BRIDGE_SSH_CONFIG" host
+  sftp -F "$BRIDGE_SSH_CONFIG" host
+  scp -F "$BRIDGE_SSH_CONFIG" ./input host:input
+  rsync -e "$BRIDGE_SSH -F $BRIDGE_SSH_CONFIG" ./input host:input
+)
 ```
 
 Profile paths must be absolute and use safe POSIX path characters. Keep

@@ -169,7 +169,7 @@ $shell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
 Get-Item -LiteralPath $shell -ErrorAction Stop
 ```
 
-After approval, use the same console. Check that the returned path
+Use the same console for the change. Check that the returned path
 matches the executable and that the service reports `Running`.
 
 ```powershell

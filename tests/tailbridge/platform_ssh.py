@@ -121,7 +121,27 @@ class Client:
                 run("ssh", "-F", self.config, "-O", "exit", "host", env=self.env)
 
 
+def switch_profiles(root, port):
+    first, wrong = Client(root, port), Client(root, port)
+    first.setup("--no-ssh-mux")
+    wrong.setup("--no-ssh-mux", pin="other")
+    marker = root / "wrong-destination"
+    # Source the generated exports, then change just the selected profile.
+    for target, status in ((first.prefix, 17), (wrong.prefix, 255), (root / "missing", 1)):
+        env = dict(first.env, NEXT=str(target), EXPORTS=str(first.prefix / "env"))
+        shell = '. "$EXPORTS"; export TAILBRIDGE_HOST_PREFIX="$NEXT"; exec "$@"'
+        command = ["sh", "-c", shell, "profile-test", *first.command]
+        run(*command, "sh", "-", input=f"touch {marker}; exit 17\n".encode(),
+            expected=status, env=env)
+        if marker.exists() != (status == 17):
+            raise RuntimeError("profile switch used the wrong destination")
+        marker.unlink(missing_ok=True)
+        run(*command, "doctor", expected=0 if status == 17 else 1, env=env)
+    print("ok profile switching, wrong pin and missing profile")
+
+
 def check(root, port):
+    switch_profiles(root, port)
     c = Client(root, port)
     data = root / "source"
     data.write_bytes(bytes(range(256)) * 1024)

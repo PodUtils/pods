@@ -19,10 +19,12 @@ tailbridge endpoint after it is available.
 
 ## Premise
 
-The baseline is commit 2d5a87fcce75870f507e98164905725727a6593c.
+The first baseline is 2d5a87fcce75870f507e98164905725727a6593c.
+Round two uses 58ecd0b87da2d5da12cbdc11488a7cf4ef46d994.
 The standalone script emits its own skill and manuals. Independent
-testers reported the native startup failure in GitHub #6. The full
-first-use reports remain pending.
+testers reported the native startup failure in GitHub #6. Local
+blind tests found the profile and planning defects in T-012. The
+independent cloud reports and private mailbox exchange remain pending.
 COORD-003 in GitHub #5 holds the confirmed request and acceptance criteria.
 
 ## Approach
@@ -90,3 +92,49 @@ real SSH transfer with Unix sockets denied. The wrong host or user key
 cannot reuse an existing master. A classical-only server accepts the
 optional fallback. The service manager checks use a fixture. T-010
 tracks the independent retest on the reporting host.
+
+# T-012: Isolate host profiles and verify offline plans
+
+**Source:** Independent QA in T-010
+**Category:** defect
+**Milestone:** M3
+**Priority:** P0
+**Effort:** S
+**Status:** done
+
+## Problem
+
+After a shell loads the exports of profile A, selecting B can still
+send a command to A. Even a missing B or a wrong pin can look healthy.
+Offline planning rejects a complete bundle. First-use Windows setup
+instructions lack key locations and default shell checks.
+
+## Premise
+
+The shell keeps the old SSH configuration and mount exports. Client
+commands combine those values with a new profile. Independent Windows
+and Linux checks reproduce the wrong destination.
+
+## Approach
+
+Bind generated exports to one profile. Keep direct use of external
+private SSH configurations. Test a change of selection under live SSH.
+Verify the offline inventory before reporting the plan. Give the
+operator the Windows paths and the checks for a PowerShell endpoint.
+
+## Prove
+
+```sh
+sh tools/tailbridge/build.sh --check
+sh tests/tailbridge/test.sh
+python3 -B tests/tailbridge/platform_ssh.py
+```
+
+## Done
+
+2026-12-12. Independent SSH retests pass with both old and new exports.
+A wrong pin returns 255. A missing profile returns 1. Neither command
+runs. The selected profile passes a 131073-byte SCP round trip. Offline
+planning verifies the pinned bundle with GNU and BusyBox tools. A plan
+does not start a node. The Windows examples pass syntax checks. No
+Windows SSH server setting was changed.

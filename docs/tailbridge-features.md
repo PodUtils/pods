@@ -103,6 +103,7 @@ binaries and state. Neither uses `pods.lock`.
 | `BRIDGE_SOCKET` | Explicit own-node socket default. |
 | `BRIDGE_HTTP_PROXY` | Explicit loopback own-node HTTP proxy. |
 | `BRIDGE_SSH_CONFIG`, `BRIDGE_MNT` | Explicit external private SSH configuration and mount selection; `host env` exports the effective values. |
+| `TAILBRIDGE_ENV_PREFIX` | Source profile of generated exports. Switching profiles clears stale generated SSH, socket and mount settings. |
 | `BRIDGE_LAN_URL` | Service URL for the LAN health check. |
 | `BRIDGE_OPENSSH_SOURCE`, `BRIDGE_OPENSSH_VERSION` | Optional static-client source and version. |
 | `BRIDGE_PODNET`, `PODNET_VERSION` | The cloud payload supplies podnet. `host install` maps `PODNET_VERSION` unless `--podnet-tag` is explicit. No unchecked optional install script. |

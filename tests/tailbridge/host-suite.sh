@@ -137,6 +137,30 @@ grep -q TAILBRIDGE_HOST_PREFIX "$TEST/out"
 grep -q BRIDGE_MNT "$TEST/out"
 cp "$TAILBRIDGE_HOST_PREFIX/ssh_config" "$TEST/external-config"
 expect 0 env TAILBRIDGE_HOST_PREFIX="$TEST/no-profile" BRIDGE_SSH_CONFIG="$TEST/external-config" sh "$TOOL" host sh 'true'
+(
+    a=$TEST/first; b=$TEST/second
+    export BRIDGE_ENV_FILE=$TEST/startup
+    BRIDGE_MOUNT_DIR=$TEST/mount-a setup_key --prefix "$a" --no-ssh-mux
+    # shellcheck disable=SC1090
+    . "$a/env"
+    setup_key --prefix "$b" --no-ssh-mux
+    export TAILBRIDGE_HOST_PREFIX=$b
+    sh "$TOOL" host env > "$TEST/switched"
+    grep -qxF "export BRIDGE_SSH_CONFIG='$b/ssh_config'" "$TEST/switched"
+    grep -qxF "export BRIDGE_MNT=''" "$TEST/switched"
+    unset TAILBRIDGE_ENV_PREFIX
+    sh "$TOOL" host sh true 2> "$TEST/switch-err"
+    grep -qxF "$b/ssh_config" "$FAKE_ARGS"
+    if TAILBRIDGE_HOST_PREFIX=$TEST/missing sh "$TOOL" host env 2>/dev/null; then exit 1; fi
+    setup_key --prefix "$a" --no-ssh-mux
+    cp "$BRIDGE_ENV_FILE" "$TEST/once"
+    setup_key --prefix "$a" --no-ssh-mux
+    cmp "$BRIDGE_ENV_FILE" "$TEST/once"
+    # shellcheck disable=SC1090
+    . "$BRIDGE_ENV_FILE"
+    [ "$TAILBRIDGE_HOST_PREFIX" = "$a" ] && [ "$BRIDGE_SSH_CONFIG" = "$a/ssh_config" ]
+) > "$TEST/switch-out"
+COUNT=$((COUNT+1))
 chmod 644 "$TEST/external-config"
 expect 1 env TAILBRIDGE_HOST_PREFIX="$TEST/no-profile" BRIDGE_SSH_CONFIG="$TEST/external-config" sh "$TOOL" host sh 'true'
 expect 0 sh "$TOOL" host install-tools

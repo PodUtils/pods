@@ -63,6 +63,7 @@ tb_host_setup() {
         printf '%s\n' 'tailbridge host: disabled by BRIDGE_MODE'; return 0
     fi
     tb_host_parse "$@" || { tb_hs_rc=$?; [ "$tb_hs_rc" -eq 3 ] && return 0; return "$tb_hs_rc"; }
+    tb_host_scope
     tb_host_options || return $?
     tb_host_path "$TBH_PREFIX" || { tb_host_error 'prefix must be an absolute safe path'; return 2; }
     tb_host_safe "$TBH_TARGET" && tb_host_safe "$TBH_USER" || { tb_host_error 'select a valid target and user'; return 2; }
@@ -185,10 +186,14 @@ tb_host_setup() {
     tb_host_save || return 1
     # shellcheck disable=SC2034
     TBH_CONFIG=$TBH_PREFIX/ssh_config
-    tb_host_env > "$TBH_PREFIX/env"
+    tb_host_env > "$TBH_PREFIX/env.new" && mv "$TBH_PREFIX/env.new" "$TBH_PREFIX/env" || return 1
     for tb_hs_f in "${BRIDGE_ENV_FILE:-}" "${CLAUDE_ENV_FILE:-}"; do
         [ -n "$tb_hs_f" ] || continue
-        while IFS= read -r tb_hs_line; do grep -qxF "$tb_hs_line" "$tb_hs_f" 2>/dev/null || printf '%s\n' "$tb_hs_line" >> "$tb_hs_f"; done < "$TBH_PREFIX/env"
+        # Keep exports together when a startup file selects A, then B, then A.
+        if [ -f "$tb_hs_f" ] && tail -n "$(awk 'END{print NR}' "$TBH_PREFIX/env")" "$tb_hs_f" | cmp -s - "$TBH_PREFIX/env"; then
+            continue
+        fi
+        { printf '\n'; cat "$TBH_PREFIX/env"; } >> "$tb_hs_f" || return 1
     done
     [ "$TBH_HEALTH" -eq 0 ] || tb_host_doctor || return 1
     if [ -n "$TBH_MOUNT_PATH" ] && [ "${BRIDGE_MOUNT:-1}" != 0 ]; then tb_host_mount || return 1; fi
