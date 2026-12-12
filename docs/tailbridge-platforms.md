@@ -78,31 +78,119 @@ HTTPS GET does not prove Tailscale control/Noise or SSH compatibility.
 
 ## Windows host
 
-Install OpenSSH Server on Windows. Add native Tailscale for a tailnet
-route. Select a Windows account with the permissions for the task.
+Use [Microsoft's OpenSSH setup guide](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_install_firstuse)
+to install OpenSSH Server. Use native Tailscale for a tailnet route.
+Keep a separate way to administer the server during setup. Limit firewall
+rules and tailnet grants to the required sources and ports. Limit SSH
+login to the intended accounts. For LAN access, advertise and approve
+only the required subnet route and service grant. This tool does not
+change routes, forwarding sysctls or policy.
 
-Check `sshd` service status and the selected OpenSSH distribution. Windows
-inbox OpenSSH and Win32-OpenSSH can have different algorithms. A client
-must support the host's host-key type. For ML-DSA, verify support with
-`ssh -Q key` and `ssh-keygen` on both machines. Match portable client and
-Windows server versions when the chosen key format requires it.
+### Verify the server
 
-Obtain the public host key from the administrator-controlled host key
-directory. Copy only its public line to the trusted host-key file. Keep
-the agent's private user key in a private secret file. Add its public key
-to the intended account's authorized keys. Windows administrator accounts
-can use the separate administrators authorized-keys file. Apply the
-documented Windows ACLs. Keep the private host key on the server.
+Use a trusted server console. Check the service and its executable
+in PowerShell. The first service start generates missing default host
+keys. Check the active configuration for custom paths. The default
+configuration file is `%ProgramData%\ssh\sshd_config`.
 
-For `host ps`, configure a supported PowerShell default shell for OpenSSH.
-Check the shell with `host ps 'Get-Date'`. `host ps` assumes PowerShell command
-syntax. It does not force PowerShell on an unknown server shell.
+```powershell
+Get-Service sshd
+(Get-CimInstance Win32_Service -Filter "Name='sshd'").PathName
+ssh-keygen.exe -lf "$env:ProgramData\ssh\ssh_host_ed25519_key.pub" -E sha256
+```
 
-Restrict the host firewall and tailnet grants to the intended source tag,
-destination account and TCP ports. If LAN service access is needed, the
-operator must advertise and approve the exact subnet route and service
-grant. This tool does not change routes, forwarding sysctls or policy.
-Keep the host's existing remote administration recovery path.
+The example uses the default Ed25519 public host key. For another
+`HostKey`, use its matching `.pub` file. Keep the private key on the
+server. Transfer the public file to the client through a trusted channel.
+Set `TRUSTED_HOST_KEY_FILE` to the client copy. In the client POSIX shell,
+run this check.
+
+```sh
+ssh-keygen -lf "$TRUSTED_HOST_KEY_FILE" -E sha256
+```
+
+Compare the SHA256 fingerprint with the server console value. Stop on
+a mismatch. Pass the file with one public key line to `--host-key-file`.
+A fingerprint or a `known_hosts` record has the wrong format.
+
+Windows inbox OpenSSH and Win32-OpenSSH can support different algorithms.
+Check the selected versions. For ML-DSA, check `ssh -Q key` and
+`ssh-keygen` support at both ends. Check the separate
+[key exchange requirements](tailbridge.md#choose-ssh-authentication).
+
+### Authorize the client
+
+Prefer a dedicated standard account. Keep the private login key on the
+client. Follow [Microsoft's key deployment instructions](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_keymanagement)
+to append its public key as one line. Preserve existing entries.
+Check `AuthorizedKeysFile` and the applicable `Match` block first.
+
+| Account | Default file on the server |
+| --- | --- |
+| Standard | `%USERPROFILE%\.ssh\authorized_keys` in the login account's profile |
+| Member of Administrators | `%ProgramData%\ssh\administrators_authorized_keys` |
+
+The administrator file is shared. A key there can grant access to other
+administrator accounts. Check only the applicable file. For a standard
+account, run these read-only checks as that user. Check the owner and
+permissions. Other ordinary users must have no write access to the
+directory or file.
+
+```powershell
+$dir = "$env:USERPROFILE\.ssh"
+Get-Acl -LiteralPath $dir, "$dir\authorized_keys" | Format-List Owner,AccessToString
+```
+
+For the shared file, check the access control list (ACL) in elevated
+PowerShell. Only SYSTEM and the local Administrators group can have
+entries. SYSTEM needs full control. Check inherited entries too.
+
+```powershell
+icacls.exe "$env:ProgramData\ssh\administrators_authorized_keys"
+```
+
+### Set the shell for `host ps`
+
+`host ps` sends PowerShell syntax to the default SSH shell. It cannot
+select the shell on the server. If PowerShell is already the default,
+go to the client test. Otherwise, review
+[Microsoft's server configuration guide](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh-server-configuration).
+The change affects all users of the default SSH shell. It can break
+commands that require `cmd.exe`. Schedule the restart with other users.
+It can interrupt SSH access.
+
+In elevated PowerShell on the server, record the old value or its absence.
+Check that the Windows PowerShell executable exists.
+
+```powershell
+$reg = 'HKLM:\SOFTWARE\OpenSSH'
+(Get-Item -LiteralPath $reg).GetValue('DefaultShell')
+$shell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+Get-Item -LiteralPath $shell -ErrorAction Stop
+```
+
+After approval, use the same console. Check that the returned path
+matches the executable and that the service reports `Running`.
+
+```powershell
+New-ItemProperty -Path $reg -Name DefaultShell -PropertyType String `
+    -Value $shell -Force -ErrorAction Stop
+Get-ItemPropertyValue -Path $reg -Name DefaultShell
+Restart-Service sshd -ErrorAction Stop
+Get-Service sshd
+```
+
+From a POSIX client, run [client setup](tailbridge.md#set-up-a-client)
+with `--health` to start a new connection. A successful login alone
+does not check the shell. Check for a PowerShell version and a date.
+
+```sh
+sh "$TAILBRIDGE" host ps '$PSVersionTable.PSVersion.ToString()'
+sh "$TAILBRIDGE" host ps 'Get-Date'
+```
+
+To undo the change, restore the old string. If the value was absent,
+remove only the `DefaultShell` property. Restart `sshd` from the console.
 
 ## Linux or macOS host
 
@@ -121,10 +209,48 @@ faults. Check each fault directly.
 
 ## Local clients
 
-Use native `ssh.exe` or Tailscale on Windows to reach an existing host.
-Use Linux, such as WSL or a Linux VM, to install a private Linux node.
-Git Bash can display the standalone manual and skill. It does not supply
-the Linux daemon runtime. Use paths from the system running the command.
+### Windows client
+
+For the standalone script, use a Linux shell in WSL or a Linux VM.
+Check the route from that shell. Keep the private key and profile in
+the Linux home directory. Use Linux paths. Git Bash can display the
+manual and skill. It does not supply the Linux daemon runtime.
+
+Set the [client variables](tailbridge.md#set-up-a-client) in that shell.
+Set `TAILBRIDGE` to the standalone file. For an existing route, use
+the following commands. Use the server's SSH port in place of 22.
+
+```sh
+export TAILBRIDGE_HOST_PREFIX="$HOME/.local/share/bridge-work"
+sh "$TAILBRIDGE" host setup --transport platform \
+  --target "$TARGET" --port 22 --user "$TARGET_USER" \
+  --ssh-auth key --key-file "$PRIVATE_KEY_FILE" \
+  --host-key-file "$TRUSTED_HOST_KEY_FILE" --health
+sh "$TAILBRIDGE" host doctor
+```
+
+Check for `ok ssh`. For a POSIX server, try `sh "$TAILBRIDGE" host sh 'uname -s'`.
+For Windows, use the [PowerShell test](#set-the-shell-for-host-ps).
+For a private Linux node, follow [private node setup](tailbridge.md#use-a-private-node).
+
+For a separate native OpenSSH check, use Windows PowerShell. Set
+`$Target`, `$Port`, `$TargetUser` and `$KeyPath` there. Use a Windows
+path for the private login key. This example checks the Ed25519 host
+key. Compare the first fingerprint prompt with the trusted console
+value before acceptance. Stop on any mismatch.
+
+```powershell
+ssh.exe -o StrictHostKeyChecking=ask -o HostKeyAlgorithms=ssh-ed25519 `
+    -o PreferredAuthentications=publickey -o FingerprintHash=sha256 `
+    -o IdentitiesOnly=yes -i "$KeyPath" -p $Port -l "$TargetUser" "$Target" exit
+$LASTEXITCODE
+```
+
+Exit code 0 indicates a successful login and exit. Native OpenSSH uses
+its own configuration and host key store. This test does not check the
+WSL route or the tailbridge profile.
+
+### macOS client
 
 A macOS client can use native OpenSSH and platform transport. For bounded
 health checks, install GNU `timeout` or `gtimeout` with `--kill-after`
