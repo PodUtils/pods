@@ -27,6 +27,10 @@ def main():
                           "--assets", "dist", "--out", "dist/pods-install.sh"], check=True)
     subprocess.run(pins + ["bundle", f"dist/pods-{version}.tar.gz", f"pods-{version}",
                           "dist/pods-install.sh"] + [f"dist/{name}" for name in files], check=True)
+    subprocess.run(["sh", "tools/tailbridge/build.sh", "--check"], check=True)
+    bridge = dist / "tailbridge"
+    bridge.write_bytes(Path("scripts/tailbridge").read_bytes())
+    bridge.chmod(0o755)
     assets = sorted(p for p in dist.iterdir() if p.is_file() and p.name not in {"SHA256SUMS", "SHA256SUMS.sigstore.json"})
     (dist / "SHA256SUMS").write_text("".join(f"{sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in assets))
     return 0

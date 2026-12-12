@@ -11,3 +11,4 @@
 5 issue open
 6 issue closed
 7 pull closed
+8 pull closed

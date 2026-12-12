@@ -8,7 +8,8 @@ prefix with no root privilege.
 
 The Rust workspace provides the CLI manual, static build checks, shared
 host-class labs, and release tooling. Installer command implementation
-remains in T-003 through T-007. No pods release is published.
+remains in T-003 through T-007. See the
+[beta notes](docs/releases/v0.1.0-beta.1.md) for downloads and verification.
 
 ## tailbridge
 

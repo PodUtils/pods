@@ -15,4 +15,4 @@ section 4, gives the kinds and the rules.
 | #5 | coord | COORD-003: Run independent tailbridge beta QA (to all) | open | T-010 |
 | #6 | report | Tailbridge on the Dot cloud host stops before device approval when netlink and Unix sockets are denied | closed | T-011 |
 
-The numbers listed here, #7, are pull requests.
+The numbers listed here, #7 and #8, are pull requests.

@@ -40,6 +40,9 @@ jobs:
           sudo apt-get install -y busybox
           export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           python3 -I scripts/release-assets.py
+          cmp scripts/tailbridge dist/tailbridge
+          (cd dist && sha256sum tailbridge | grep -Fx -f - SHA256SUMS)
+          sh dist/tailbridge man | cmp - docs/tailbridge.md
           sh scripts/check-install.sh
           python3 -I scripts/test-bundle.py
           cargo build --locked -p pods-lab
@@ -123,6 +126,10 @@ jobs:
             cmp "image-bin/pods-$arch" "$RUNNER_TEMP/pods-$arch"
             docker cp "$container:/release/SHA256SUMS" "$RUNNER_TEMP/image-sums"
             cmp dist/SHA256SUMS "$RUNNER_TEMP/image-sums"
+            for asset in tailbridge SHA256SUMS.sigstore.json; do
+              docker cp "$container:/release/$asset" "$RUNNER_TEMP/$asset"
+              cmp "dist/$asset" "$RUNNER_TEMP/$asset"
+            done
             docker rm "$container"
             trap - EXIT HUP INT TERM
           done
