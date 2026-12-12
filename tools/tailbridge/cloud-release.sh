@@ -218,7 +218,8 @@ write_bundle_lock(){
     (cd "$PAYLOAD" || exit 1
         printf '%s\n' manifest.tsv install-cloud-agent.sh tailbridge
         find podnet tailscale -type f -print
-    ) | LC_ALL=C sort > "$WORK/lock-names" || die 'cannot enumerate bundle'
+    ) > "$WORK/lock-input" || die 'cannot enumerate bundle'
+    sort "$WORK/lock-input" > "$WORK/lock-names" || die 'cannot enumerate bundle'
     : > "$PAYLOAD/BUNDLE.sha256"
     while IFS= read -r wb_name;do
         wb_sha=$(sha256 "$PAYLOAD/$wb_name") || die 'cannot hash bundle'
@@ -235,9 +236,14 @@ prepare_payload(){
     cp "$SELF" "$PAYLOAD/tailbridge" || die 'cannot include tailbridge'
     write_bundle_lock
 }
-manifest_value(){ awk -F '\t' -v key="$2" '$1==key{n++;v=$2}END{if(n==1)print v;else exit 1}' "$1/manifest.tsv"; }
+bundle_file(){
+    [ ! -L "$1" ] && [ -f "$1" ] && [ -r "$1" ] || die "missing or unsafe bundle file: $1"
+}
+manifest_value(){
+    bundle_file "$1/manifest.tsv"
+    awk -F '\t' -v key="$2" '$1==key{n++;v=$2}END{if(n==1)print v;else exit 1}' "$1/manifest.tsv"
+}
 load_bundle_tags(){
-    [ -f "$1/manifest.tsv" ] || die 'bundle has no manifest.tsv'
     PODNET_TAG=$(manifest_value "$1" podnet) || die 'invalid podnet tag record'
     TAILSCALE_TAG=$(manifest_value "$1" tailscale) || die 'invalid Tailscale tag record'
     valid_tag "$PODNET_TAG" && valid_ts_tag "$TAILSCALE_TAG" || die 'invalid bundle version selection'
@@ -245,27 +251,43 @@ load_bundle_tags(){
 verify_bundle(){
     vb_dir=$1
     [ ! -L "$vb_dir" ] && [ -d "$vb_dir" ] || die 'bundle directory must not be a symlink'
-    [ "$(manifest_value "$vb_dir" schema)" = 2 ] || die 'bundle schema mismatch'
-    [ "$(manifest_value "$vb_dir" arch)" = "$ARCH" ] || die 'bundle architecture mismatch'
-    load_bundle_tags "$vb_dir"
-    [ -f "$vb_dir/BUNDLE.sha256" ] && [ ! -L "$vb_dir/BUNDLE.sha256" ] || die 'bundle lock missing/unsafe'
+    bundle_file "$vb_dir/manifest.tsv"
+    bundle_file "$vb_dir/BUNDLE.sha256"
+    for vb_group in podnet tailscale;do
+        [ ! -L "$vb_dir/$vb_group" ] && [ -d "$vb_dir/$vb_group" ] || die 'missing or unsafe bundle directory'
+    done
     [ -z "$LOCK_SHA" ] || verify "$vb_dir/BUNDLE.sha256" "$LOCK_SHA"
+    [ "$(manifest_value "$vb_dir" arch)" = "$ARCH" ] || die 'bundle architecture mismatch'
     printf '%s\n' manifest.tsv install-cloud-agent.sh podnet/release.json podnet/SHA256SUMS podnet/SHA256SUMS.sigstore.json \
         "podnet/podnet-$RUST_ARCH" tailscale/release.json tailscale/SHA256SUMS tailscale/SHA256SUMS.sigstore.json \
-        "tailscale/tailscale-$ARCH-Linux-full" "tailscale/tailscaled-$ARCH-Linux-full" > "$WORK/expected-list"
+        "tailscale/tailscale-$ARCH-Linux-full" "tailscale/tailscaled-$ARCH-Linux-full" > "$WORK/expected-list" || die 'cannot write bundle inventory'
     # Old bundles have only the compatibility name.
     if [ -e "$vb_dir/tailbridge" ] || [ -L "$vb_dir/tailbridge" ];then
-        printf '%s\n' tailbridge >> "$WORK/expected-list"
+        printf '%s\n' tailbridge >> "$WORK/expected-list" || die 'cannot write bundle inventory'
     fi
-    sort "$WORK/expected-list" > "$WORK/expected-files"
-    awk 'NF!=2||length($1)!=64||$1~/[^0-9a-f]/{exit 1}{print $2}' "$vb_dir/BUNDLE.sha256" | sort > "$WORK/actual-files"
-    cmp -s "$WORK/expected-files" "$WORK/actual-files" || die 'bundle file inventory mismatch'
+    # Print complete lines so read also checks a last digest without a newline.
+    awk '
+        NR==FNR {needed[$0]=1;left++;next}
+        NF!=2 || length($1)!=64 || $1~/[^0-9a-f]/ || !needed[$2] {exit 1}
+        {needed[$2]=0;left--;print $1,$2}
+        END {if(left)exit 1}
+    ' "$WORK/expected-list" "$vb_dir/BUNDLE.sha256" > "$WORK/lock-records" || die 'bundle file inventory mismatch'
     while read -r vb_sha vb_path;do
-        [ ! -L "$vb_dir/$vb_path" ] || die 'bundle symlink refused'
-        case $vb_path in podnet/*) [ ! -L "$vb_dir/podnet" ] || die 'bundle directory symlink refused';;
-            tailscale/*) [ ! -L "$vb_dir/tailscale" ] || die 'bundle directory symlink refused';; esac
+        bundle_file "$vb_dir/$vb_path"
         verify "$vb_dir/$vb_path" "$vb_sha"
-    done < "$vb_dir/BUNDLE.sha256"
+    done < "$WORK/lock-records"
+    awk -F '\t' '
+        $1~/^(schema|arch|podnet|tailscale)$/ {
+            if(NF!=2 || $2=="" || seen[$1]++)exit 1
+            next
+        }
+        $1!="binary" || NF!=4 || $2=="" || $3=="" || ($2 $3) ~ /[[:space:]]/ || binary[$2]++ {exit 1}
+        length($4)!=64 || $4~/[^0-9a-f]/ {exit 1}
+        {print $2,$3,$4;bins++}
+        END {if(bins!=3 || NR!=7)exit 1}
+    ' "$vb_dir/manifest.tsv" > "$WORK/binary-records" || die 'invalid bundle manifest'
+    [ "$(manifest_value "$vb_dir" schema)" = 2 ] || die 'bundle schema mismatch'
+    load_bundle_tags "$vb_dir"
     for vb_group in podnet tailscale;do
         case $vb_group in podnet) vb_repo=PodUtils/podnet;vb_tag=$PODNET_TAG;; tailscale) vb_repo=PodUtils/static-pkgs;vb_tag=$TAILSCALE_TAG;; esac
         json_parse "$vb_dir/$vb_group/release.json" "$WORK/bundle-release.tsv"
@@ -274,8 +296,6 @@ verify_bundle(){
         [ -n "$vb_published" ] && [ "$vb_published" != null ] || die 'unpublished bundled release'
         if [ "$REQUIRE_SIGNATURE" -eq 1 ];then check_signature "$vb_dir/$vb_group" "$vb_repo" "$vb_tag" offline;fi
     done
-    awk -F '\t' '$1=="binary"{if(NF!=4)exit 1;print $2 " " $3 " " $4}' "$vb_dir/manifest.tsv" | sort > "$WORK/binary-records"
-    [ "$(wc -l < "$WORK/binary-records" | tr -d ' ')" = 3 ] || die 'bundle needs exactly three binaries'
     while read -r vb_bin vb_file vb_sha;do
         case $vb_bin:$vb_file in
             "podnet:podnet/podnet-$RUST_ARCH"|"tailscale:tailscale/tailscale-$ARCH-Linux-full"|"tailscaled:tailscale/tailscaled-$ARCH-Linux-full") :;;
@@ -285,5 +305,4 @@ verify_bundle(){
         vb_source_sha=$(checksum_entry "$vb_dir/${vb_file%%/*}/SHA256SUMS" "${vb_file#*/}") || die 'bundle source checksum missing'
         [ "$vb_source_sha" = "$vb_sha" ] || die 'bundle manifest/source checksum disagreement'
     done < "$WORK/binary-records"
-    [ "$(awk '{print $1}' "$WORK/binary-records" | sort -u | wc -l | tr -d ' ')" = 3 ] || die 'duplicate bundle binary'
 }

@@ -10,6 +10,7 @@ relock(){
     done < "$T/relock-names"
 }
 t_namespaces(){
+    sh "$SCRIPT" --help | grep -Fq 'man [platforms|features|patches]'
     sh "$SCRIPT" cloud --help | grep -q 'Host commands:'
     sh "$SCRIPT" agent hash "$T/abc" | grep -q ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
     sh "$SCRIPT" cloud plan --podnet-tag v1 --tailscale-tag tailscale-ws-1 > "$T/alias-plan"
@@ -38,6 +39,69 @@ t_legacy_bundle(){
     [ "$(count_requests)" = "$before" ]
     "$T/legacy-node/bin/cloud-agent" stop
 }
+t_offline_plan(){
+    before=$(count_requests)
+    pin=$(hash "$T/bundle/BUNDLE.sha256")
+    sh "$SCRIPT" cloud plan --offline --bundle "$T/bundle" --lock-sha256 "$pin" --prefix "$T/plan-only" > "$T/media-plan"
+    grep -qx 'podnet=v0.4.0-beta.25' "$T/media-plan"
+    grep -qx 'tailscale=tailscale-ws-1.106.4.4' "$T/media-plan"
+    grep -qx 'state_changed=false' "$T/media-plan"
+    grep -qx 'selection=pinned' "$T/media-plan"
+    test ! -e "$T/plan-only"
+    must_fail sh "$SCRIPT" plan --offline
+    must_fail sh "$SCRIPT" plan --offline --bundle "$T/bundle" --lock-sha256 "$(hash "$T/abc")"
+    grep -q 'SHA-256 mismatch' "$T/expected-error"
+    must_fail sh "$SCRIPT" plan --offline --bundle "$T/bundle" --arch arm64
+    grep -q 'architecture mismatch' "$T/expected-error"
+    [ "$(count_requests)" = "$before" ]
+}
+t_bundle_records(){
+    media=$T/media-records
+    cp -R "$T/bundle" "$media"
+    lock=$media/BUNDLE.sha256
+    for fault in trailing duplicate missing;do
+        case $fault in
+            trailing) cp "$T/bundle/BUNDLE.sha256" "$lock";printf 'bad' >> "$lock";;
+            duplicate) sed '1p' "$T/bundle/BUNDLE.sha256" > "$lock";;
+            missing) sed '$d' "$T/bundle/BUNDLE.sha256" > "$lock";;
+        esac
+        must_fail sh "$SCRIPT" plan --offline --bundle "$media"
+        grep -q 'inventory mismatch' "$T/expected-error"
+    done
+    printf '%s' "$(cat "$T/bundle/BUNDLE.sha256")" > "$lock"
+    sh "$SCRIPT" plan --offline --bundle "$media"
+    sed '$d' "$T/bundle/BUNDLE.sha256" > "$lock"
+    printf '%064d  %s' 0 "$(awk 'END{print $2}' "$T/bundle/BUNDLE.sha256")" >> "$lock"
+    must_fail sh "$SCRIPT" plan --offline --bundle "$media"
+    grep -q 'SHA-256 mismatch' "$T/expected-error"
+    for fault in trailing duplicate missing extra;do
+        case $fault in
+            trailing) cp "$T/bundle/manifest.tsv" "$media/manifest.tsv";printf 'binary\tbad' >> "$media/manifest.tsv";;
+            duplicate) sed '5p;6d' "$T/bundle/manifest.tsv" > "$media/manifest.tsv";;
+            missing) sed '$d' "$T/bundle/manifest.tsv" > "$media/manifest.tsv";;
+            extra) awk 'NR==1{$0=$0 "\textra"}{print}' "$T/bundle/manifest.tsv" > "$media/manifest.tsv";;
+        esac
+        relock "$media"
+        must_fail sh "$SCRIPT" plan --offline --bundle "$media"
+        grep -q 'invalid bundle manifest' "$T/expected-error"
+    done
+}
+t_bundle_special_files(){
+    media=$T/media-special
+    cp -R "$T/bundle" "$media"
+    for file in manifest.tsv BUNDLE.sha256 podnet/release.json;do
+        rm "$media/$file"
+        ln -s "$T/bundle/$file" "$media/$file"
+        must_fail sh "$SCRIPT" plan --offline --bundle "$media"
+        grep -q 'unsafe bundle file' "$T/expected-error"
+        rm "$media/$file"
+        mkfifo "$media/$file"
+        must_fail timeout 10 sh "$SCRIPT" plan --offline --bundle "$media"
+        grep -q 'unsafe bundle file' "$T/expected-error"
+        rm "$media/$file"
+        cp "$T/bundle/$file" "$media/$file"
+    done
+}
 t_publication_field(){
     cp -R "$T/bundle" "$T/unpublished-bundle"
     sed 's/,"published_at":"[^"]*"//' "$T/unpublished-bundle/podnet/release.json" > "$T/publication-json"
@@ -62,10 +126,15 @@ COSIGN
     chmod 700 "$T/tools/cosign"
     sh "$SCRIPT" prepare --latest --require-signature --output "$T/signed-bundle"
     grep -q -- '--certificate-identity https://github.com/PodUtils/podnet/.github/workflows/release.yml@refs/tags/' "$MOCK_ROOT/cosign.log"
+    sh "$SCRIPT" plan --offline --bundle "$T/signed-bundle" --require-signature > "$T/signed-plan"
+    grep -qx 'podnet=v0.4.0-beta.26' "$T/signed-plan"
+    [ "$(grep -c 'verify-blob --offline' "$MOCK_ROOT/cosign.log")" = 2 ]
     sh "$SCRIPT" --bundle "$T/signed-bundle" --offline --require-signature --prefix "$T/signed-node" --persistence none --no-login
     grep -q -- 'verify-blob --offline' "$MOCK_ROOT/cosign.log"
     "$T/signed-node/bin/cloud-agent" stop
     MOCK_SIG_RC=1;export MOCK_SIG_RC
+    must_fail sh "$SCRIPT" plan --offline --bundle "$T/signed-bundle" --require-signature
+    grep -q 'signature verification failed' "$T/expected-error"
     must_fail sh "$SCRIPT" prepare --latest --output "$T/bad-signature-bundle"
     must_fail sh "$SCRIPT" --bundle "$T/signed-bundle" --offline --require-signature --prefix "$T/bad-signature-node" --no-login
     test ! -e "$T/bad-signature-node/active"
@@ -140,6 +209,9 @@ t_single_line_errors(){
 }
 check cloud-command-namespaces t_namespaces
 check standalone-bundle-and-tailbridge-wrapper t_single_file_bundle
+check verified-offline-plan t_offline_plan
+check malformed-bundle-records t_bundle_records
+check bundle-links-and-fifos t_bundle_special_files
 check previous-bundle-inventory t_legacy_bundle
 check missing-bundle-publication-refused t_publication_field
 check published-architecture-aliases t_architecture_table

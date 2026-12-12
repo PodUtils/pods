@@ -50,11 +50,17 @@ main(){
     emit_helpers
     if [ "$COMMAND" = hash ];then sha256 "$OPERAND";return;fi
     if [ "$COMMAND" = prepare ] || [ "$COMMAND" = plan ];then
-        [ "$OFFLINE" -eq 0 ] || die 'prepare/plan requires online mode'
-        [ -n "$TRANSPORT" ] || die 'curl or wget is required for downloads'
-        select_default_tags
+        if [ "$COMMAND" = plan ] && [ -n "$BUNDLE" ] && [ "$REFRESH_SUMS" -eq 0 ];then
+            verify_bundle "$BUNDLE"
+        else
+            [ "$COMMAND" != plan ] || [ "$OFFLINE" -eq 0 ] || die 'offline plan requires --bundle DIR'
+            [ "$OFFLINE" -eq 0 ] || die 'prepare requires online mode'
+            [ -n "$TRANSPORT" ] || die 'curl or wget is required for downloads'
+            if [ "$COMMAND" = plan ] && [ -n "$BUNDLE" ];then load_bundle_tags "$BUNDLE"
+            else select_default_tags;fi
+            if [ "$COMMAND" = plan ];then resolve_podnet;resolve_tailscale;fi
+        fi
         if [ "$COMMAND" = plan ];then
-            resolve_podnet;resolve_tailscale
             printf 'arch=%s\npodnet=%s\ntailscale=%s\nstate_changed=false\n' "$ARCH" "$PODNET_TAG" "$TAILSCALE_TAG"
             if [ "$FORCE_LATEST" -eq 1 ];then printf 'selection=latest\n';else printf 'selection=pinned\n';fi
         else

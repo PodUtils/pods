@@ -65,7 +65,8 @@ Cloud commands keep the install-cloud-agent.sh interface.
 Fresh installs use podnet v0.4.0-beta.25 and tailscale-ws-1.106.4.4.
 Installed and bundle versions stay selected. Use --latest to select new versions.
 Commands: install (default), prepare, plan, repair, start, stop, up,
-          status, env, uninstall, hash FILE, version, skill, man
+          status, env, uninstall, hash FILE, version, skill,
+          man [platforms|features|patches]
   --prefix DIR              private node directory (root/rootless defaults)
   --latest                  force live latest releases, fresh checksum manifests
   --refresh-checksums        refresh manifests for selected/bundled/installed tags
@@ -73,7 +74,7 @@ Commands: install (default), prepare, plan, repair, start, stop, up,
   --podnet-tag TAG           select a published podnet version (betas supported)
   --tailscale-tag TAG        select a patched tailscale-ws numeric version
   --bundle DIR              use a pinned, relocatable payload bundle
-  --offline                 prohibit download/lookup; requires --bundle for install
+  --offline                 no downloads. Use --bundle for install or plan.
   --lock-sha256 HEX          trusted SHA-256 pin of bundle/BUNDLE.sha256
   --output DIR              prepare destination (must not exist)
   --arch ARCH               prepare/plan architecture; install is native only
