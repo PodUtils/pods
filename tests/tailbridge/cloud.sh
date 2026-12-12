@@ -121,12 +121,19 @@ socket=
 for arg do case $arg in --socket=*) socket=${arg#--socket=};; esac;done
 base=${socket%/*}
 if [ "$kind" = tailscaled ];then
+    if [ "$*" = "userspace --capabilities" ];then
+        printf '%s\n' "${MOCK_CAPS:-}"
+        exit "${MOCK_CAPS_RC:-0}"
+    fi
+    [ -n "$base" ] || exit 2
     printf '%s\n' "$@" > "$base/daemon-args"
     printf '%s\n' "${HTTPS_PROXY:-}" "${https_proxy:-}" "${HTTP_PROXY:-}" "${http_proxy:-}" "${ALL_PROXY:-}" "${all_proxy:-}" > "$base/daemon-proxies"
     [ -f "$base/../state/tailscaled.state" ] || printf '%s\n' persistent-mock-identity > "$base/../state/tailscaled.state"
     count=0;[ ! -f "$base/starts" ] || count=$(cat "$base/starts")
     printf '%s\n' "$((count+1))" > "$base/starts"
     case ${MOCK_BOOT:-} in
+        permanent) echo 'private-detail control relay: permanent failure' >&2;exit 1;;
+        certificate) exit 78;;
         deny|warn|exit|retry)
             echo 'monitor: monitor_linux: AF_NETLINK RTMGRP failed, falling back to polling' >&2
             case $MOCK_BOOT in
@@ -145,7 +152,10 @@ if [ "$kind" = tailscaled ];then
     printf '%s\n' ready > "$base/mock-ready"
     sleeper=
     trap 'rm -f "$base/mock-ready";[ -z "$sleeper" ] || kill "$sleeper" 2>/dev/null;exit 0' TERM INT
-    while :;do sleep 1 & sleeper=$!;wait "$sleeper";done
+    while :;do
+        if [ -f "$base/renewal-denied" ];then rm -f "$base/mock-ready";exit 78;fi
+        sleep 1 & sleeper=$!;wait "$sleeper"
+    done
 fi
 shift
 case ${1:-} in
@@ -465,6 +475,7 @@ check bounded-localapi-client t_bounded_status_process
 check ephemeral-option-and-idempotency t_ephemeral
 check control-relay-proxy-isolation-and-cleanup t_control_relay
 . "$KIT/cloud-start.sh"
+. "$KIT/cloud-relay.sh"
 . "$KIT/cloud-extra.sh"
 . "$KIT/cloud-listeners.sh"
 . "$KIT/cloud-wrappers.sh"
