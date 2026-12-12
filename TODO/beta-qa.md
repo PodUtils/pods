@@ -35,6 +35,10 @@ COORD-003 in GitHub #5 holds the confirmed request and acceptance criteria.
 4. Require exact, sanitized reproductions and resource cleanup records.
 5. Reproduce each finding before changing the implementation.
 6. Record fixes and immutable retest commits in the coordination record.
+7. Test the explicit control relay with both daemon generations. Check
+   the saved proxy settings, renewal and shutdown after a permanent denial.
+   The offline fixtures check transport selection and shutdown. Live
+   renewal needs a signed release with `daemon-relay-mint-v1`.
 
 ## Prove
 

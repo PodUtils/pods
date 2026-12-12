@@ -120,6 +120,14 @@ stop_control_relay(){
     fi
     rm -f "$PREFIX/run/control-relay.ready"
 }
+native_control_relay(){
+    case $CONTROL_RELAY in
+        https://tcp.ssh.relay.ajam.dev|https://tcp.ssh.relay.ajam.dev/) ;;
+        *) return 1;;
+    esac
+    bounded 5 "$1" userspace --capabilities > "$WORK/daemon-capabilities" 2>/dev/null || return 1
+    awk '{for(i=1;i<=NF;i++)if($i=="daemon-relay-mint-v1")found=1}END{exit !found}' "$WORK/daemon-capabilities"
+}
 start_control_relay(){
     [ -n "$CONTROL_RELAY" ] || return 0
     stop_control_relay
@@ -219,8 +227,11 @@ daemon_output(){
     fi
 }
 daemon_failure(){
+    # The exit code also works when the service journal is unavailable.
+    if [ -n "$sp_native" ] && [ "$sp_rc" -eq 78 ];then printf '%s\n' relay;return;fi
     # Only inspect the current child after exit. A polling warning is recoverable.
-    daemon_output | awk '
+    daemon_output | awk -v native="$sp_native" '
+        native!="" && /control relay: permanent failure/ {print "relay";exit}
         /netmon[.]New: .*netlinkrib: (operation not permitted|permission denied)/ {print "netlink";exit}
         /listen unix .* bind: (operation not permitted|permission denied)/ {print "bind";exit}
         /listen unix .* socket: (operation not permitted|permission denied)/ {print "socket";exit}
@@ -259,6 +270,7 @@ start_runtime(){
                 netlink) st_error='tailscaled exited: host denied route netlink access; use a host that permits route queries';break;;
                 bind) st_error='tailscaled exited: host denied Unix socket bind; check prefix permissions and host policy';break;;
                 socket) st_error='tailscaled exited: host denied Unix socket creation; use a host that permits Unix sockets';break;;
+                relay) break;;
                 daemon) st_error='tailscaled exited twice before readiness';break;;
                 supervisor) st_error='supervisor exited before readiness';break;;
             esac
@@ -276,6 +288,11 @@ start_runtime(){
         fi
         sleep 1
     done
+    if [ "$(cat "$PREFIX/run/start-failure" 2>/dev/null || :)" = relay ];then
+        # Restore files only. An older service could use a different route.
+        WAS_RUNNING=0
+        st_error='control relay: permanent failure; check authorization and certificate trust before restart'
+    fi
     log "$st_error"
     if [ "$st_new" -eq 1 ] && [ "$TRANSACTION" -eq 0 ];then stop_runtime failed;fi
     exit 1
@@ -295,7 +312,7 @@ supervise(){
     rm -f "$sp_claim"
     trap 'trap "" TERM INT; [ -z "$CHILD" ] || kill -TERM "$CHILD" 2>/dev/null; [ -z "$CHILD" ] || wait "$CHILD" 2>/dev/null; stop_control_relay; rm -f "$PREFIX/run/supervisor" "$PREFIX/run/child"; exit 0' TERM INT
     trap '' HUP
-    sp_delay=1;sp_exits=0
+    sp_delay=1;sp_exits=0;sp_native=;sp_selection=
     sp_log=$PREFIX/logs/daemon.log
     while :;do
         [ -r "$PREFIX/config.sh" ] || die 'private node configuration is missing'
@@ -306,23 +323,34 @@ supervise(){
         TS_FORCE_NOISE_443=true
         export TS_FORCE_NOISE_443
         if [ -d "$PREFIX/ssh-user-bin" ];then PATH=$PREFIX/ssh-user-bin:$PATH;export PATH;fi
-        if ! start_control_relay;then
+        sp_active=$(cat "$PREFIX/active");valid_sha "$sp_active" || die 'invalid release pointer'
+        sp_daemon=$PREFIX/releases/$sp_active/bin/tailscaled
+        # Keep the selected transport across transient daemon restarts.
+        if [ "$sp_selection" != "$sp_active:$CONTROL_RELAY" ];then
+            sp_selection=$sp_active:$CONTROL_RELAY
+            sp_native=
+            if native_control_relay "$sp_daemon";then
+                sp_native=wss://tcp.ssh.relay.ajam.dev
+                stop_control_relay
+            fi
+        fi
+        if [ -z "$sp_native" ] && ! start_control_relay;then
             sleep 3 & CHILD=$!;wait "$CHILD";CHILD=
             continue
         fi
-        sp_active=$(cat "$PREFIX/active");valid_sha "$sp_active" || die 'invalid release pointer'
         sp_start=$(uptime_seconds)
         sp_state=$PREFIX/state/tailscaled.state
         [ "$EPHEMERAL" != true ] || sp_state=mem:
         set -- --tun=userspace-networking \
             "--socket=$PREFIX/run/ts.sock" "--state=$sp_state" \
             "--statedir=$PREFIX/state" --no-logs-no-support
+        [ -z "$sp_native" ] || set -- "$@" "--control-relay-auto-mint=$sp_native"
         [ -z "$HTTP_PROXY_LISTEN" ] || set -- "$@" "--outbound-http-proxy-listen=$HTTP_PROXY_LISTEN"
         [ -z "$SOCKS5_LISTEN" ] || set -- "$@" "--socks5-server=$SOCKS5_LISTEN"
         if [ "$SERVICE_MODE" = process ];then
             sp_offset=$(wc -c < "$sp_log") || die 'cannot read daemon log size'
         else sp_since=$(date +%s 2>/dev/null || :);fi
-        "$PREFIX/releases/$sp_active/bin/tailscaled" "$@" &
+        "$sp_daemon" "$@" &
         CHILD=$!;sp_pid=$CHILD;identity "$CHILD" > "$PREFIX/run/child" || :
         wait "$CHILD";sp_rc=$?;CHILD=;rm -f "$PREFIX/run/child"
         sp_exits=$((sp_exits+1))
@@ -330,6 +358,12 @@ supervise(){
         if [ -z "$sp_failure" ] && [ "$sp_exits" -ge 2 ];then sp_failure=daemon;fi
         if [ -n "$sp_failure" ];then
             printf '%s\n' "$sp_failure" > "$PREFIX/run/start-failure"
+        fi
+        if [ "$sp_failure" = relay ];then
+            log 'control relay: permanent failure; supervisor stopped'
+            rm -f "$PREFIX/run/supervisor"
+            # A clean supervisor exit prevents systemd Restart=on-failure.
+            return 0
         fi
         log "tailscaled exited ($sp_rc); retry in ${sp_delay}s"
         sleep "$sp_delay" & CHILD=$!;wait "$CHILD";CHILD=

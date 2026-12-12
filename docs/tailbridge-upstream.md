@@ -9,7 +9,7 @@ Keep the reviewed pins for ordinary installations.
 
 | Integration | Tracking issue | Removal checks |
 | --- | --- | --- |
-| Private control relay and six scoped proxy variables | [static-pkgs #55](https://github.com/PodUtils/static-pkgs/issues/55), [podnet #1015](https://github.com/PodUtils/podnet/issues/1015) | The packaged transport owns readiness, reconnect and shutdown. Outer proxy and CA settings remain separate. Original target TLS and Noise validation remain enabled. Enrollment and SSH pass through an explicitly authorized relay. |
+| Legacy podnet control relay and six scoped proxy variables | [static-pkgs #55](https://github.com/PodUtils/static-pkgs/issues/55), [podnet #1015](https://github.com/PodUtils/podnet/issues/1015) | The packaged transport owns readiness, reconnect and shutdown. Outer proxy and CA settings remain separate. Original target TLS and Noise validation remain enabled. Enrollment and SSH pass through an explicitly authorized relay. |
 | Memory enrollment with durable service and SSH state | [static-pkgs #56](https://github.com/PodUtils/static-pkgs/issues/56) | Unchanged install retains the running ephemeral node. Graceful stop removes it. Restart needs a fresh delegated key or browser approval. Service and SSH state survive. |
 | Compiler-free lookup for an absent passwd UID | [podnet #1014](https://github.com/PodUtils/podnet/issues/1014), [static-pkgs #57](https://github.com/PodUtils/static-pkgs/issues/57) | An unprivileged UID with no passwd entry serves only its own UID over SSH. No compiler or system account edit is used. Lookup diagnostics remain truthful and bounded. |
 | Layered network diagnosis | [podnet #1016](https://github.com/PodUtils/podnet/issues/1016) | Diagnosis distinguishes ordinary HTTPS, control Noise, peer/DERP transport, SSH policy and remote account failures. A successful HTTPS GET is insufficient. |
@@ -57,6 +57,12 @@ sh scripts/check-install.sh
 Select a compatible relay with `--control-relay HTTPS_URL`. The service
 carries traffic under the existing network rules. TLS and SSH host-key
 verification still apply.
+
+Keep the podnet path for other relay URLs and older releases. Test
+`daemon-relay-mint-v1` with the regular userspace daemon. Confirm that
+`--control-relay-auto-mint=wss://tcp.ssh.relay.ajam.dev` requires an
+explicit relay selection. A permanent denial must stop the supervisor
+even when the service journal is unavailable (daemon exit code 78).
 
 Online checksum verification and publisher signature verification are
 separate checks. Keep `--require-signature` for tasks that require an

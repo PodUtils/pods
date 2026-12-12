@@ -124,6 +124,11 @@ detached supervision, relocation/repair, proxy/CA capture, environment
 refresh, controller wrappers, tailnet-exec, explicit control relay,
 private DERP WebSocket choices, trial activation and activation rollback.
 
+For the selected SSH relay origin, a daemon with `daemon-relay-mint-v1`
+manages relay access and renewal. Other relay selections and older
+daemons retain the private podnet proxy. A permanent native failure
+stops retries and prevents a switch to the proxy.
+
 Reviewed default pins replace an unbounded implicit newest selection.
 `--latest` retains current-release discovery. Bundles retain both the
 standalone name and the original cloud installer compatibility name.
