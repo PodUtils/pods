@@ -149,6 +149,12 @@ printf '1 1 previous-boot\n' > "$TEST/stock-record/stock.pid"
 expect 1 env TAILBRIDGE_HOST_PREFIX="$TEST/stock-record" sh "$TOOL" host stop-stock
 printf '1 0 %s\n' "$(cat /proc/sys/kernel/random/boot_id)" > "$TEST/stock-record/stock.pid"
 expect 1 env TAILBRIDGE_HOST_PREFIX="$TEST/stock-record" sh "$TOOL" host stop-stock
+mkdir -p "$TEST/failed/stock"
+printf '%s\n' '#!/bin/sh' 'sleep 1' 'exit 1' > "$TEST/failed/stock/tailscaled"
+chmod 700 "$TEST/failed/stock/tailscaled"
+expect 1 env TAILBRIDGE_HOST_PREFIX="$TEST/failed" sh "$TOOL" host start-stock
+test ! -e "$TEST/failed/stock.pid"
+grep -q 'stock daemon exited' "$TEST/err"
 expect 0 sh "$TOOL" host sh 'printf fixture'
 grep -q 'printf fixture' "$FAKE_CAPTURE"
 expect 19 env FAKE_SSH_RC=19 sh "$TOOL" host sh 'exit 19'
@@ -170,6 +176,10 @@ expect 0 sh "$TOOL" host ps -f "$TEST/long.ps1"
 expect 1 env FAKE_NO_PQ=1 sh "$TOOL" host setup --target target --user task --transport platform --key-file "$TEST/key" --host-key-file "$TEST/host.pub"
 expect 0 env FAKE_NO_PQ=1 sh "$TOOL" host setup --target target --user task --transport platform --key-file "$TEST/key" --host-key-file "$TEST/host.pub" --no-pq
 expect 2 sh "$TOOL" host setup --target target --user task --transport platform --ssh-auth tailscale
+# A configured pin and an empty trust store have different first-use behavior.
+expect 0 sh "$TOOL" host setup --target target --user task --transport platform --ssh-auth tailscale --trust-on-first-use
+grep -q 'StrictHostKeyChecking yes' "$config"
+rm "$pins"
 expect 0 sh "$TOOL" host setup --target target --user task --transport platform --ssh-auth tailscale --trust-on-first-use
 grep -q 'StrictHostKeyChecking accept-new' "$TAILBRIDGE_HOST_PREFIX/ssh_config"
 printf '%s\n' 'target ssh-ed25519 Zml4dHVyZQ==' > "$TAILBRIDGE_HOST_PREFIX/known_hosts"

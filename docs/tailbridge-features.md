@@ -63,9 +63,9 @@ binaries and state. Neither uses `pods.lock`.
 | Explicit portable version pin | `host install-ssh --version VERSION`. |
 | Existing system SSH client | `host install-ssh --source system`, or setup `--ssh`. |
 | Checked source build | Release-note SHA-256, musl/static dependencies, then ELF interpreter/dependency checks. |
-| Optional package installation | Explicit `host install-tools --install-deps`, or source-build `--install-deps`, uses apt-get and authorized root/passwordless sudo. |
+| Optional package installation | Explicit `host install-tools --install-deps`, or source-build `--install-deps`, uses apt-get as root or with passwordless sudo. |
 | Optional podnet installation | Cloud verified payload includes podnet; no unchecked installer download. |
-| SSHFS/rsync prerequisites | Optional host tools; install through the operator's approved package procedure. |
+| SSHFS/rsync prerequisites | Use the host package manager or `host install-tools --install-deps`. |
 | Tailscale auth-key mint | `host keys mint-key`, selected tag, 1..90 days. |
 | API token environment/file fallback | `TS_API_KEY`, then selected token file or private home token file. |
 | Key clipboard fallback chain | clip.exe, pbcopy, wl-copy, xclip; private file remains. |
@@ -89,7 +89,7 @@ binaries and state. Neither uses `pods.lock`.
 | `BRIDGE_SSH_AUTH` | Key or Tailscale SSH default. |
 | `BRIDGE_SSH_KEY_B64`, `BRIDGE_SSH_HOSTKEY` | Secret user-key input and public host-key input. Prefer private/trusted files. |
 | `BRIDGE_TAILNET` | Own or platform default. |
-| `BRIDGE_CONNECT_PROXY` | Explicit authorized platform CONNECT proxy. |
+| `BRIDGE_CONNECT_PROXY` | Platform HTTP CONNECT proxy. |
 | `BRIDGE_TAG` | Key enrollment and API tag default. New default is `tag:cloud-agents`. |
 | `BRIDGE_SESSION_ID` | `host install` derives a sanitized hostname unless `--hostname` is explicit. Stock start saves it for key enrollment. |
 | `BRIDGE_MOUNT_PATH`, `BRIDGE_MOUNT_DIR`, `BRIDGE_MOUNT` | Selected remote files, local mount and mount opt-out. |
@@ -103,7 +103,7 @@ binaries and state. Neither uses `pods.lock`.
 | `BRIDGE_SOCKET` | Explicit own-node socket default. |
 | `BRIDGE_HTTP_PROXY` | Explicit loopback own-node HTTP proxy. |
 | `BRIDGE_SSH_CONFIG`, `BRIDGE_MNT` | Explicit external private SSH configuration and mount selection; `host env` exports the effective values. |
-| `BRIDGE_LAN_URL` | Explicit authorized service health probe. |
+| `BRIDGE_LAN_URL` | Service URL for the LAN health check. |
 | `BRIDGE_OPENSSH_SOURCE`, `BRIDGE_OPENSSH_VERSION` | Optional static-client source and version. |
 | `BRIDGE_PODNET`, `PODNET_VERSION` | The cloud payload supplies podnet. `host install` maps `PODNET_VERSION` unless `--podnet-tag` is explicit. No unchecked optional install script. |
 | `TS_API_KEY`, `TS_BRIDGE_META` | Optional administrative token and private key-metadata path. |
@@ -139,5 +139,5 @@ the runtime CONNECT fallback. Its isolated test needs Python.
 These tests do not prove live Windows PowerShell, real SSHFS/FUSE, real
 systemd boot/logout, other architectures, source-build dependency
 availability, clipboard desktop access or a provider's network policy.
-Record live constrained-host and blind-QA results separately. Never infer
-live readiness from fake commands.
+The separate `platform_ssh.py` test uses a real loopback OpenSSH server
+and a process filter. It checks both fresh TCP connections and sharing.

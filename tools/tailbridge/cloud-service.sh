@@ -184,11 +184,17 @@ backend(){
 }
 bounded(){
     bd_limit=$1;shift
+    if command -v timeout >/dev/null 2>&1 && timeout --help 2>&1 | grep -q 'kill-after';then
+        timeout -k 2 "$bd_limit" "$@"
+        return $?
+    fi
     "$@" & bd_child=$!
     bd_identity=$(identity "$bd_child" 2>/dev/null || :)
     (
         bd_timer=
         trap '[ -z "$bd_timer" ] || kill "$bd_timer" 2>/dev/null;[ -z "$bd_timer" ] || wait "$bd_timer" 2>/dev/null;exit 0' TERM INT
+        # A short command can finish before this shell installs its trap.
+        [ -n "$bd_identity" ] && alive "$bd_identity" || exit 0
         sleep "$bd_limit" & bd_timer=$!;wait "$bd_timer"
         [ -n "$bd_identity" ] && alive "$bd_identity" && kill -TERM "$bd_child" 2>/dev/null || :
         sleep 2 & bd_timer=$!;wait "$bd_timer"

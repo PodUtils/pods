@@ -34,15 +34,15 @@ is no XL: make two entries.
 
 ## Entries
 
-**10 entries: 5 open, 1 partial, 0 blocked, 4 done.**
+**11 entries: 5 open, 1 partial, 0 blocked, 5 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
-| P0 | 0 | 0 | 0 | 0 | 0 |
+| P0 | 0 | 0 | 0 | 1 | 1 |
 | P1 | 4 | 1 | 0 | 3 | 8 |
 | P2 | 1 | 0 | 0 | 1 | 2 |
 | P3 | 0 | 0 | 0 | 0 | 0 |
-| **All** | 5 | 1 | 0 | 4 | 10 |
+| **All** | 5 | 1 | 0 | 5 | 11 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -56,3 +56,4 @@ is no XL: make two entries.
 | [T-008](tailbridge.md) | P1 | L | M1 | feature | done | Integrate the portable tailbridge script and skill |
 | [T-009](installer-hardening.md) | P1 | S | M0 | defect | done | Harden the vendored installer input and archive boundaries |
 | [T-010](beta-qa.md) | P1 | M | M3 | measurement | partial | Run independent tailbridge beta QA |
+| [T-011](beta-qa.md) | P0 | S | M3 | defect | done | Handle native startup denial and platform SSH without Unix sockets (GitHub #6) |

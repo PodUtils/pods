@@ -92,10 +92,20 @@ main(){
                 [ -z "$main_pod_pin" ] || PODNET_TAG=$main_pod_pin
                 [ -z "$main_ts_pin" ] || TAILSCALE_TAG=$main_ts_pin
             fi
+            choose_service
             if [ -n "$BUNDLE" ];then PAYLOAD=$BUNDLE
             else
                 [ "$OFFLINE" -eq 0 ] || die 'offline install requires --bundle DIR'
                 [ -n "$TRANSPORT" ] || die 'curl or wget is required'
+                # Check before a large download. A systemd service has its own context.
+                if [ "$SERVICE_MODE" = process ] && command -v python3 >/dev/null 2>&1;then
+                    if tb_socket_probe "$PREFIX/run/.p.$$" bounded 3;then :;else
+                        case $? in
+                            73) die 'host denied a local Unix socket in the node directory';;
+                            74) die 'host does not support local Unix sockets';;
+                        esac
+                    fi
+                fi
                 select_default_tags
                 PAYLOAD=$WORK/payload;prepare_payload
             fi
@@ -120,8 +130,9 @@ main(){
             write_wrappers;write_unit;start_runtime;;
         status)
             load_install;load_config
-            printf 'hostname=%s\npersistence=%s\nbackend=%s\n' "$HOSTNAME_SAVED" "$SERVICE_MODE" "$(backend)"
-            [ "$(backend)" = Running ] || return 2;;
+            main_state=$(backend)
+            printf 'hostname=%s\npersistence=%s\nbackend=%s\n' "$HOSTNAME_SAVED" "$SERVICE_MODE" "$main_state"
+            [ "$main_state" = Running ] || return 2;;
         env) load_install;emit_env;;
         uninstall)
             load_install;stop_runtime;remove_unit

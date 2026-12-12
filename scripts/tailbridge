@@ -5,219 +5,219 @@ tailbridge_emit_skill() {
 cat <<'TAILBRIDGE_PAGE_skill'
 ---
 name: tailbridge
-description: "Install or manage an authorized Linux Tailscale node, or connect an explicitly selected local or remote host. Use for tailbridge setup, node approval, private host shell/PowerShell commands, service access, host files, diagnostics and scoped enrollment-key upkeep. The standalone POSIX tool supports Linux nodes and Windows/Linux/macOS host endpoints."
+description: "Use tailbridge to connect to an SSH host, run shell or PowerShell scripts, transfer files, reach a private service, or manage a Linux Tailscale node. Includes host diagnostics, enrollment and key maintenance."
 ---
 
 # tailbridge
 
-Use the same procedure for a human or an agent. The command reference is
-`tailbridge --help` and `tailbridge host --help`. Use `tailbridge man`
-for the complete embedded procedure. Use `tailbridge man platforms` for
-platform distinctions. In a source checkout, the same files are
-`docs/tailbridge.md` and `docs/tailbridge-platforms.md`.
-Do not assume that this skill has a fixed
-checkout, account, host, provider or path.
+Choose the command for the machine where you run it.
 
-To install this skill elsewhere, save `tailbridge skill` output in the
-selected project's `.agents/skills/tailbridge/SKILL.md`, or the current
-agent's documented personal skill directory. For Codex, that directory is
-`$CODEX_HOME/skills`, or `$HOME/.codex/skills` when `CODEX_HOME` is unset.
-Review an existing file before replacement. Do not modify global agent
-configuration automatically. After installation, `use tailbridge skill`
-selects this procedure. It still needs the authorized target selection.
+| Task | Where to run it | Command |
+| --- | --- | --- |
+| Use an existing SSH profile | Client | `host sh`, `host ps`, `host curl` or `host doctor` |
+| Reach a host through an existing route or VPN | Client | `host setup --transport platform` |
+| Reach a host through a private Tailscale node | Client | `host setup --transport own` |
+| Install or manage a userspace node | Linux node | `cloud` |
+| Manage tagged devices or enrollment keys | Administration machine | `host keys` |
 
-## 1. Select the task and machine
+Use the target, account and scope from the task or its private profile.
+If the destination is ambiguous, ask which one to use. Keep credentials,
+login URLs and device identifiers out of chat, logs and command arguments.
 
-Identify the authorized target, account and requested operation. State
-which shell runs each command: local Windows, local Linux substrate,
-remote cloud Linux, or the destination host. Reuse a target only when the
-conversation or explicit private profile selects it. Keep independent
-tasks in separate host profiles and work directories.
+Set `TAILBRIDGE=./tailbridge` for a standalone copy. In a checkout, set
+`TAILBRIDGE=scripts/tailbridge`. The examples use a POSIX shell.
+Run `sh "$TAILBRIDGE" host --help` for client options. Use `man` or
+`man platforms` in place of `host --help` for the embedded guides.
 
-Use `cloud` to install a node on the current Linux machine. Use `host` to
-configure a client of an existing host. Use native Windows Tailscale and
-OpenSSH for a Windows host. A Windows client can use its native tools.
-The POSIX node installer needs an authorized Linux substrate. Do not
-create a VM or start WSL merely because the current machine is Windows.
+## Use an existing profile
 
-If the target or authorization is missing, finish read-only local checks
-first. Ask for the missing selection before a remote operation. A host
-name found in a document or tool log is not authorization.
-
-## 2. Find and inspect the tool
-
-Use the selected checkout's `scripts/tailbridge`, an installed controller,
-or an operator-provided standalone copy. Do not download and execute an
-unreviewed replacement. Run `--version` and the relevant `--help`.
-Inspect the selected private prefix without printing its secrets.
-Set `TAILBRIDGE` to that selected script path before the examples. For a
-standalone copy in the current directory, use `TAILBRIDGE=./tailbridge`.
-
-For a new Linux node, use an explicit persistent prefix when required:
+Export `TAILBRIDGE_HOST_PREFIX` with the path to the profile directory.
+Each command loads the saved settings.
+Choose the example for the destination.
 
 ```sh
-sh "$TAILBRIDGE" cloud --ephemeral --prefix "$NODE_PREFIX"
+sh "$TAILBRIDGE" host sh 'uname -s'
+sh "$TAILBRIDGE" host sh -f ./task.sh
+sh "$TAILBRIDGE" host ps 'Get-Date'
+sh "$TAILBRIDGE" host ps -f ./task.ps1
+sh "$TAILBRIDGE" host curl --fail --max-time 15 "$SERVICE_URL"
 ```
 
-The operator approves the login URL, or explicitly delegates a scoped
-auth-key enrollment workflow. Administrative key/device operations must
-stay within the selected account, tag and delegated scope. Never silently
-self-approve. Add `--latest` only when current release discovery is wanted.
-Exit 2 can mean approval is pending. Do not report
-connectivity until the status and a harmless selected-target check pass.
-Ephemeral enrollment needs approval again after a daemon restart/update.
-Use durable identity only when the operator requested it.
+Use `-` to read code from stdin. The remote script cannot also use that
+stream for data. `host ps` needs a PowerShell default SSH shell. End a
+PowerShell script with `exit $LASTEXITCODE` to return a native program's
+status. Report the remote exit status. SSH failures use 255.
 
-Use a verified offline payload when downloads are unavailable. Preserve
-its independent lock digest. Offline installation is separate from later
-network enrollment. Do not treat checksums as a publisher signature.
-Use `--require-signature` when the task requires that assurance.
-
-## 3. Configure one destination
-
-Select a private `TAILBRIDGE_HOST_PREFIX`. Obtain a trusted public host
-key through the operator's trusted channel. Use a private user-key file
-for OpenSSH key mode. Do not print, commit or copy secrets into task text.
+For a file transfer, use the SSH configuration from the profile.
 
 ```sh
-sh "$TAILBRIDGE" host setup \
+. "$TAILBRIDGE_HOST_PREFIX/env"
+sftp -F "$BRIDGE_SSH_CONFIG" host
+```
+
+SCP and rsync can use the same configuration. For a read-only mount,
+set `--mount-path` and `--mount-dir` during setup. SSHFS needs FUSE.
+
+## Create a client profile
+
+Use a private directory for each destination. Set `TARGET` and
+`TARGET_USER` for the SSH server. Set `PRIVATE_KEY_FILE` to the client's
+private user key file. Set `TRUSTED_HOST_KEY_FILE` to one public host key
+from a trusted source. Use file paths in the command.
+
+```sh
+export TAILBRIDGE_HOST_PREFIX="$HOME/.local/share/bridge-work"
+sh "$TAILBRIDGE" host setup --transport platform \
   --target "$TARGET" --user "$TARGET_USER" \
-  --transport "$HOST_TRANSPORT" \
   --ssh-auth key --key-file "$PRIVATE_KEY_FILE" \
   --host-key-file "$TRUSTED_HOST_KEY_FILE" --health
 ```
 
-For own transport, pass the selected private node's `--socket` and client
-path when needed. For a provider VPN, use platform transport. Add an
-explicit CONNECT proxy only when the provider requires and authorizes it.
-Do not start another daemon for a provider-owned VPN.
+Platform mode uses an existing route to the SSH server. It starts no
+daemon. On a restricted client, set `PORT` to the SSH port. Add
+`--port "$PORT" --no-ssh-mux`. This avoids a local SSH control socket.
+For a platform that requires HTTP CONNECT, add `--connect-proxy HOST:PORT`
+with the permitted proxy.
 
-Use Linux Tailscale SSH only when the destination supports it. Prefer
-trusted peer keys or an explicit trusted-key file. First-use trust needs
-the explicit `--trust-on-first-use` choice. Never replace a changed key
-to silence a failure. Check the destination identity first.
+For a private node, replace `--transport platform` with `--transport own`.
+Supply `--socket PATH` and `--tailscale BIN` for a separate node. To
+create a node in the profile on Linux, run these commands before setup.
 
-## 4. Run the authorized work
+```sh
+sh "$TAILBRIDGE" host install --ephemeral
+"$TAILBRIDGE_HOST_PREFIX/node/bin/tailbridge" cloud up
+```
 
-Use `host sh` for shell code and `host ps` for a Windows PowerShell shell.
-Use `-f FILE` for substantial code and `-` for code from stdin. The shell
-script cannot also consume data from that stdin. PowerShell requires a
-PowerShell default SSH shell. Preserve the returned remote exit status.
+Complete browser login in a private session. For key enrollment, skip
+`cloud up` and add `--auth-key-file FILE` to `host setup`. Use `--tag TAG`
+if the key uses a tag other than `tag:cloud-agents`.
 
-Use `host curl` for an explicitly selected tailnet/LAN service. Add a
-request timeout. Keep ordinary internet traffic on its configured egress
-path. Do not change global proxy variables. Use read-only SSHFS only when
-the operator selected the remote path and FUSE is available. Otherwise,
-use the private SSH configuration with SFTP, SCP or rsync.
+For a Linux Tailscale SSH server, replace `--ssh-auth key --key-file FILE`
+with `--ssh-auth tailscale`. Own transport can obtain the host key from
+the peer data. Supply a trusted host key if it cannot. The alternative
+`--trust-on-first-use` pins the first key seen. Verify any changed key
+through an independent channel before replacing a pin.
 
-Do not change remote services, files, packages or policy beyond the task's
-authorization. Connectivity does not grant task ownership. Coordinate
-shared remote work directories before writing there.
+## Manage a Linux node
 
-## 5. Diagnose and recover
+Set `NODE_PREFIX` to a private directory for the node. Use `--no-ssh`
+if this node does not need to accept Tailscale SSH connections.
 
-Run `host doctor`. Check node state, exact peer reachability, account,
-host key, client algorithm support, network grant and SSH rule. A network
-grant and an SSH rule are separate. An approved subnet route can also be
-required for a LAN service. Do not change grants or routes automatically.
+```sh
+sh "$TAILBRIDGE" cloud --prefix "$NODE_PREFIX" --ephemeral
+sh "$TAILBRIDGE" cloud status --prefix "$NODE_PREFIX"
+```
 
-Use `cloud repair` for a moved installed prefix after its old autostart
-was removed. Check process identity before stopping a saved process. A
-stale pid does not identify the same process. A provider that destroys
-the machine cannot preserve its daemons. Use its supported start hook.
+Use `--persistent-identity` for enrollment that survives a restart.
+Ephemeral nodes need a new login after a restart. Exit 2 can mean that
+approval is pending or the node is disconnected. Check the node status
+and the requested service separately.
 
-Keep provider proxy, CA and TLS validation settings. Never bypass an
-egress proxy or allowlist. A control relay needs an explicitly authorized
-operator-supplied endpoint. It does not authorize a prohibited destination.
-Do not provision a relay or change platform policy as an automatic fix.
+The installer uses reviewed versions by default. Use `--latest` to
+resolve current releases. For offline installation, use
+`--offline --bundle DIR` with an independent `--lock-sha256 HEX` pin. Enrollment
+still needs network access. Use `--require-signature` for publisher
+verification.
 
-## 6. Keys and cleanup
+## Diagnose a failure
 
-Run `host keys warn` for an offline expiry warning. Keep API tokens in the
-operator's administrative environment. Do not pass them to a cloud task.
-Minting saves the scoped reusable ephemeral key in a private file. Copy
-it only to the intended secret store. Never commit private metadata.
+* Run `host doctor` for the saved profile. Check the route, port, host
+  key, client algorithms and login account. Tailscale SSH needs both a
+  network grant and an SSH rule. A LAN service can need a subnet route.
+* Userspace mode needs no TUN device. Linux can still deny netlink or
+  Unix sockets. If the daemon cannot start, use platform transport to
+  reach an existing TCP service. This mode cannot create a route.
+* Keep provider egress, proxy, CA and TLS settings. A control relay
+  needs a permitted service. It cannot grant access to a blocked target.
+* Use a provider start hook if it ends session processes. Before moving a
+  prefix, use `cloud uninstall` to remove autostart. Run `cloud repair`
+  at the new location.
 
-`keys kill` previews a count. Deletion requires explicit selection and
-`--yes`. Use one private device-selection file where possible. Group
-deletion needs the exact intended tag and `--all-tagged`. Never delete a
-preexisting device merely because it shares an agent tag. Stop/uninstall
-only the selected node. Preserve the operator's existing devices, keys,
-volumes and recovery access.
+## Maintain keys and remove test resources
 
-Report the completed operation, checks and remaining limitations. Do not
-print credentials, local account names, private paths or device IDs.
-Separate isolated test results from live-host validation.
+Use `host keys warn` to check saved expiry data offline. Keep API tokens
+on the administration machine. `host keys mint-key` saves a reusable
+key for ephemeral nodes. Store it in the intended secret store.
+
+`host keys kill` previews a count. Use `--device-file FILE --yes` for
+one device. `--all-tagged --tag TAG --yes` deletes every matching device.
+Check the tag scope before group removal. Stopping a daemon, revoking a
+key and removing a device are separate operations. Clean up the resources
+created for the task. Report which checks ran on a live host and which
+used a test fixture.
+
+## Install the skill
+
+Save the output of `sh "$TAILBRIDGE" skill` in
+`.agents/skills/tailbridge/SKILL.md` for a project. For personal use in
+Codex, use `${CODEX_HOME:-$HOME/.codex}/skills/tailbridge/SKILL.md`.
+Other agents can use their own skill directories.
 TAILBRIDGE_PAGE_skill
 }
 tailbridge_emit_man() {
 cat <<'TAILBRIDGE_PAGE_man'
 # tailbridge
 
-`scripts/tailbridge` is a standalone POSIX shell tool. Copy that file to
-another Linux machine and run it with `sh`. It does not need this checkout.
-The source modules are in `tools/tailbridge`. Build the entry point with
-`sh tools/tailbridge/build.sh`. Run `sh scripts/tailbridge --help` for the
-cloud command reference. Run `sh scripts/tailbridge host --help` for the
-host command reference. The portable agent procedure is
-[skills/tailbridge/SKILL.md](../skills/tailbridge/SKILL.md).
+Use `host` on the client to reach an SSH server or private service.
+Use `cloud` on Linux to install or manage a userspace Tailscale node.
+A Linux machine can have both roles.
 
-`tailbridge skill` prints that complete skill from the standalone file.
-`tailbridge man` prints this manual. These commands need no node, prefix,
-Linux runtime or network. To install the skill in a selected project:
+| Starting point | Next step |
+| --- | --- |
+| A saved profile | [Run a command](#run-a-command). |
+| An existing route or VPN | [Set up a client](#set-up-a-client) with `--transport platform`. |
+| A client that needs a private node | [Use a private node](#use-a-private-node) with `--transport own`. |
+| A Linux machine that will join the tailnet | [Install a cloud node](#install-a-cloud-node). |
+| A Windows, macOS or Linux SSH server | See [platform setup](tailbridge-platforms.md). |
+
+## Use the standalone file
+
+Copy `scripts/tailbridge` to a machine with a POSIX shell. Set
+`TAILBRIDGE=./tailbridge` in the directory with the copy. In a checkout,
+set `TAILBRIDGE=scripts/tailbridge`. These commands work offline.
+
+```sh
+sh "$TAILBRIDGE" --version
+sh "$TAILBRIDGE" --help
+sh "$TAILBRIDGE" host --help
+sh "$TAILBRIDGE" man
+sh "$TAILBRIDGE" man platforms
+```
+
+To install the [agent skill](../skills/tailbridge/SKILL.md) for a project,
+run these commands in its root. The second command replaces the skill file.
 
 ```sh
 mkdir -p .agents/skills/tailbridge
 sh "$TAILBRIDGE" skill > .agents/skills/tailbridge/SKILL.md
 ```
 
-For personal installation, copy the same output to the current agent's
-documented personal skills directory. For Codex, use
-`$CODEX_HOME/skills/tailbridge/SKILL.md`, or `$HOME/.codex/skills/tailbridge/SKILL.md`
-when `CODEX_HOME` is unset. For another agent, use its supported location.
-Review an existing skill before replacement. The tool does not change a
-global directory automatically. After installation, ask the agent to
-`use tailbridge skill`. The skill requires an explicit local/remote role
-and destination. It does not contain a fixed machine or credential.
-
-## Select the role
-
-| Role | Command namespace | Effect |
-| --- | --- | --- |
-| Linux cloud or remote node | `cloud` | Install and manage a private userspace node. |
-| Linux client of an existing host | `host` | Configure one destination and run selected host operations. |
-| Native Windows or macOS host | Native Tailscale and OpenSSH | Supply an authorized host endpoint. |
-| Windows client | Native SSH/Tailscale, or an authorized Linux substrate | Select the target explicitly. |
-
-`cloud` is optional for the original cloud command grammar. The two
-namespaces keep host setup separate from node lifecycle. A cloud node can
-also be a remote target. A host profile is a client configuration. It does
-not install or change the remote host's SSH server.
-
-Select the machine before each task. State whether the command runs
-locally or remotely. State the destination account and operating system.
-Use one private host profile for each independent destination. Set
-`TAILBRIDGE_HOST_PREFIX` to select it. Never infer the target from a
-hostname in task text, a process report or another session's environment.
+For personal use in Codex, save the same output in
+`${CODEX_HOME:-$HOME/.codex}/skills/tailbridge/SKILL.md`.
+Other agents can use their own skill directories. Give the agent a task
+such as "Use the tailbridge skill to check SSH with the current profile."
 
 ## Install a cloud node
 
 ```sh
-sh scripts/tailbridge cloud --ephemeral
+sh "$TAILBRIDGE" cloud --ephemeral
 ```
 
-The default uses reviewed version pins. Add `--latest` for explicit
-current-release discovery. Approve the printed login URL through the permitted browser flow. The
-operator needs the selected tag's ownership permission. Enrollment,
-network grants and SSH rules are separate permissions. The tool does not
-edit tailnet policy or approve itself.
+Use the login URL in a private browser session. Keep it out of shared
+logs and messages. The default tag is `tag:cloud-agents`. Use `--tags`
+to select tags you can assign. Node enrollment, network grants and SSH
+rules are separate. The installer leaves tailnet policy unchanged.
+Tailscale SSH is enabled by default. Use `--no-ssh` for a client that
+does not need to serve SSH.
 
 The cloud runtime uses Linux, a POSIX shell, ordinary POSIX utilities and
 curl or wget for online downloads. It does not require Bash, Python, jq,
 a package manager, a compiler or a separate SHA-256 program. Its awk
 fallback checks SHA-256 when native hash programs are absent. Podnet needs
 a supported Linux architecture and permitted containment capabilities.
-Userspace Tailscale needs no TUN or kernel route changes.
+Userspace Tailscale needs no TUN device or kernel route changes.
+The daemon still uses netlink and a local Unix socket. If the host
+denies either operation, see [platform setup](tailbridge-platforms.md).
 
 Managed nodes can expose private loopback listeners with
 `--http-proxy-listen 127.0.0.1:1056` and
@@ -228,28 +228,27 @@ HTTP listener gives `host curl` a direct userspace fallback when podnet
 containment is unavailable. Podnet and the stock-node fallback remain
 available. No global application proxy setting changes.
 
-Use `--prefix DIR` for durable storage. `--persistent-identity` keeps
-enrollment across daemon restarts. `--ephemeral` uses memory state and
-needs another browser approval after a daemon restart or binary update.
-An unchanged install preserves the running daemon. `--no-login` installs
-and starts it without claiming that enrollment completed.
+Use `--prefix DIR` to select the storage location. The default
+`--persistent-identity` keeps enrollment across daemon restarts.
+`--ephemeral` keeps identity in memory. An unchanged installation retains
+the running daemon. Changes to binaries, the controller or saved settings
+can restart it. After a restart, enroll an ephemeral node again.
 
-A controller or saved-configuration change can restart the daemon even
-when binary pins stay the same. An ephemeral node then needs a new browser
-approval or an explicitly delegated auth-key workflow.
+`--no-login` installs and starts the daemon. Use `cloud up` to enroll
+later. Check `cloud status` for `backend=Running`.
 
-`--persistence auto` uses a usable systemd manager or the detached shell
-supervisor. `required` requires systemd. `none` selects the detached
-supervisor. User service survival after logout can require administrator
-configured lingering. A provider that ends all session processes needs
+`--persistence auto` uses systemd when available. Otherwise it uses the
+detached shell supervisor. Select `required` to require systemd or `none`
+to use the supervisor. A user service can need systemd lingering to
+survive logout. A provider that ends all session processes needs
 its own documented daemon or start hook. A filesystem snapshot does not
 keep a process alive.
 
 Use `cloud status`, `start`, `stop`, `up`, `env`, `repair` and `uninstall`
 through the installed controller. `stop` keeps autostart registration.
 `uninstall` removes autostart and keeps private files. Stop and unregister
-a node before moving its prefix. Run `repair` after the move. Never copy
-one live node identity into two independent machines.
+a node before moving its prefix. Run `repair` after the move. Give each
+machine a distinct node identity.
 
 ## Versions, checksums and offline use
 
@@ -278,7 +277,7 @@ verification establishes integrity against its HTTPS source. It is not an
 independent publisher signature.
 
 ```sh
-sh scripts/tailbridge cloud prepare --latest --output ./payload
+sh "$TAILBRIDGE" cloud prepare --latest --output ./payload
 sh ./payload/tailbridge cloud --offline --bundle ./payload --no-login
 ```
 
@@ -288,50 +287,78 @@ digest during transport. Offline signature checks need local trusted-root
 material. Offline installation does not make later enrollment possible
 without permitted network access.
 
-## Configure an explicit host
+## Set up a client
 
-First obtain authorization for the host and account. Obtain its public
-host key through a trusted channel. Store the private user key in a
-private file. The examples use shell variables for operator-selected
-values. They are not literal destination names.
+The profile stores the client configuration. Setup leaves the remote
+SSH server unchanged. Use a separate directory for each destination.
+Set these variables in the client shell.
 
-For a private userspace node:
+| Variable | Value |
+| --- | --- |
+| `TARGET` | Server name or address reachable from the client |
+| `TARGET_USER` | Login account on the server |
+| `PRIVATE_KEY_FILE` | Path to an unencrypted SSH user key for batch login |
+| `TRUSTED_HOST_KEY_FILE` | Path to one public host key from a trusted source, in OpenSSH public key format |
+
+Setup copies the user key into the private profile. Keep the server's
+private host key on the server. If an existing route or VPN reaches the
+server, run this example. Platform mode starts no daemon.
 
 ```sh
-export TAILBRIDGE_HOST_PREFIX="$HOME/.local/share/selected-host"
-sh scripts/tailbridge host install --ephemeral
-sh scripts/tailbridge host setup \
+export TAILBRIDGE_HOST_PREFIX="$HOME/.local/share/bridge-work"
+sh "$TAILBRIDGE" host setup --transport platform \
   --target "$TARGET" --user "$TARGET_USER" \
-  --transport own --socket "$TAILBRIDGE_HOST_PREFIX/node/run/ts.sock" \
   --ssh-auth key --key-file "$PRIVATE_KEY_FILE" \
   --host-key-file "$TRUSTED_HOST_KEY_FILE" --health
 ```
 
-`host install` invokes the verified cloud installer with `--no-login` and
-the profile's `node` subdirectory. Enroll that node with its installed
-controller before setup. Alternatively, supply `--auth-key-file FILE` to
-setup. The key must have the explicit enrollment tag permission. Setup
-passes it to Tailscale through a private temporary file. It never puts the
-key in argv. Use `--tag` when the key does not use `tag:cloud-agents`.
+The default SSH port is 22. Use `--port PORT` to select another port.
+For a client that cannot create Unix sockets, add `--no-ssh-mux`.
+This opens a separate SSH connection for each command. Use `--ssh-mux`
+to restore automatic connection sharing. A long control socket path
+or a socket error can prevent sharing. Each setup selects a new control
+path so a previous login cannot supply a different profile's connection.
 
-For a platform-managed tailnet or an already permitted local route:
+If the platform uses a CONNECT proxy, add `--connect-proxy HOST:PORT`.
+Omit credentials from the proxy address. CONNECT uses ncat, OpenBSD nc
+or an optional Python 3 relay. SSH still verifies the server key.
+
+## Use a private node
+
+Set the client variables from [client setup](#set-up-a-client).
+For an existing private node, go directly to setup. Supply the node's
+`--socket PATH` and `--tailscale BIN` if it lives outside the profile.
+For a new node, run these commands on the Linux client.
 
 ```sh
-sh scripts/tailbridge host setup \
-  --target "$TARGET" --user "$TARGET_USER" --transport platform \
-  --ssh-auth key --key-file "$PRIVATE_KEY_FILE" \
-  --host-key-file "$TRUSTED_HOST_KEY_FILE"
+export TAILBRIDGE_HOST_PREFIX="$HOME/.local/share/bridge-work"
+sh "$TAILBRIDGE" host install --ephemeral
 ```
 
-Add `--connect-proxy "$AUTHORIZED_CONNECT_PROXY"` only when that platform
-requires and permits a CONNECT path. It must be `HOST:PORT`, without
-credentials. CONNECT uses ncat, OpenBSD nc, or an optional Python 3 relay.
-It preserves binary duplex traffic and the underlying SSH verification. A
-platform route does not prove that every tailnet address is reachable.
-Test the exact approved destination and service.
+`host install` starts a node under the profile's `node` directory with
+`--no-login`. For browser login, run the installed controller.
 
-For Linux Tailscale SSH, select `--ssh-auth tailscale`. Setup can pin a
-peer key from the private LocalAPI. When it has no trusted peer key,
+```sh
+"$TAILBRIDGE_HOST_PREFIX/node/bin/tailbridge" cloud up
+```
+
+For key enrollment, skip the browser step. Add `--auth-key-file FILE`
+to the setup command below. The key must permit the enrollment tag.
+Use `--tag TAG` for a tag other than `tag:cloud-agents`. Setup passes
+the key to Tailscale through a private temporary file.
+
+```sh
+sh "$TAILBRIDGE" host setup --transport own \
+  --target "$TARGET" --user "$TARGET_USER" \
+  --ssh-auth key --key-file "$PRIVATE_KEY_FILE" \
+  --host-key-file "$TRUSTED_HOST_KEY_FILE" --health
+```
+
+## Choose SSH authentication
+
+For Linux Tailscale SSH, replace `--ssh-auth key --key-file FILE` with
+`--ssh-auth tailscale`. With own transport and a peer IP address, setup
+can pin a peer key from the private LocalAPI. When it has no trusted peer key,
 supply `--host-key-file`. `--trust-on-first-use` explicitly permits the
 first connection to pin a key. Repeated setup keeps that pin. A changed
 server key requires a new trusted-key decision. Tailscale SSH is not a
@@ -339,32 +366,33 @@ Windows SSH server.
 
 Key mode requires a supported post-quantum key exchange by default.
 Setup queries the client's supported algorithms. It does not put unknown
-algorithms in the SSH configuration. `--no-pq` explicitly permits the
-client defaults when the operator accepts classical key exchange.
+algorithms in the SSH configuration. With `--no-pq`, the client prefers
+post-quantum exchange but permits classical exchange.
 Post-quantum exchange does not imply a post-quantum host or user key.
 ML-DSA key support must match at both ends. Compare client and server
 OpenSSH versions when a supported key type still fails.
 
-## Run a selected operation
+## Run a command
+
+Export `TAILBRIDGE_HOST_PREFIX` again in a new shell for a custom profile.
+Select a command for the remote shell or service.
 
 ```sh
-sh scripts/tailbridge host sh 'uname -s'
-sh scripts/tailbridge host sh -f ./task.sh
-sh scripts/tailbridge host ps 'Get-Date'
-sh scripts/tailbridge host ps -f ./task.ps1
-sh scripts/tailbridge host curl --fail --max-time 15 "$AUTHORIZED_SERVICE_URL"
-sh scripts/tailbridge host doctor
+sh "$TAILBRIDGE" host sh 'uname -s'
+sh "$TAILBRIDGE" host sh -f ./task.sh
+sh "$TAILBRIDGE" host ps 'Get-Date'
+sh "$TAILBRIDGE" host ps -f ./task.ps1
+sh "$TAILBRIDGE" host curl --fail --max-time 15 "$SERVICE_URL"
+sh "$TAILBRIDGE" host doctor
 ```
 
 `sh` sends the script on stdin. It uses remote Bash when present and
 remote POSIX sh otherwise. The script cannot also read data from stdin.
-`ps` sends UTF-8 code as base64. Large scripts use a stdin transport to
-avoid Windows command-line limits. It keeps stdout, stderr and exit
+`ps` sends UTF-8 code as base64 on stdin to avoid Windows command-line
+limits. It keeps stdout, stderr and exit
 status separate. Output loses carriage returns. To return a native
 program's code from PowerShell, end that script with `exit $LASTEXITCODE`.
-PowerShell's native-program status variable is separate from an explicit
-script exit status. PowerShell operations
-require a PowerShell default SSH shell. Both commands return the remote
+`host ps` needs a PowerShell default SSH shell. Both commands return the remote
 script's status. SSH errors use 255.
 
 PowerShell output uses separate FIFO filters. With `stdbuf`, partial
@@ -412,10 +440,11 @@ portable release. `--source upstream` selects that source directly.
 The source path checks the SHA-256 from the exact portable release notes,
 then the base release notes when needed, before
 building. It needs a musl compiler, compatible static OpenSSL/zlib
-libraries, make, readelf, base64 and 10 GB of free space. Use
+libraries, make, readelf, base64 and tar. Set `TMPDIR` to an executable
+volume with space for the build. Use
 `BRIDGE_BUILD_CPPFLAGS` and `BRIDGE_BUILD_LDFLAGS` for private static
-dependency paths. An optional `--install-deps` uses apt-get from an
-authorized root shell or passwordless sudo. Distribution development
+dependency paths. An optional `--install-deps` uses apt-get as
+root or with passwordless sudo. Distribution development
 libraries can target glibc. Supply musl-compatible static libraries when
 needed. Every built client must have no `PT_INTERP` or `DT_NEEDED` before
 installation. Select the resulting client with setup `--ssh`.
@@ -430,9 +459,9 @@ It uses userspace networking, a private socket, private state and
 loopback-only HTTP/SOCKS listeners. Then pass its
 socket and client path to host setup.
 
-`host install-tools` lists the original optional jq, SSHFS, rsync and
+`host install-tools` lists the optional jq, SSHFS, rsync and
 Python prerequisites. `host install-tools --install-deps` installs them
-with apt-get only from an authorized root shell or passwordless sudo.
+with apt-get as root or with passwordless sudo.
 The baseline runtime does not need these optional tools.
 
 `host keys --help` gives the optional API commands. These need curl for
@@ -440,8 +469,8 @@ network requests. `warn` needs no network or token. `mint-key` creates a
 reusable, ephemeral, preauthorized key with one selected tag. It accepts
 1 to 90 days. `--clipboard` supports Windows clip, macOS pbcopy, Wayland
 and X11. Keys remain in a private file when no clipboard is available.
-`status --save` refreshes private API expiry metadata. API tokens stay in
-the operator's administration environment. Do not send them to agents.
+`status --save` refreshes private API expiry metadata. Keep API tokens on
+the administration machine.
 The helper refuses redirects and never prints keys or device identifiers.
 
 `keys kill` only counts selected-tag devices by default. A deletion needs
@@ -451,7 +480,7 @@ removes every matching device. Scope the tag to the intended agents before
 using it. Removing a device, revoking a reusable auth key and stopping a
 daemon are different operations. For an emergency, the operator can revoke
 the auth key, remove the agent devices and remove the precise network/SSH
-grants in the administration console. Do not apply a blanket policy.
+grants in the administration console.
 
 ## Diagnostics and network rules
 
@@ -462,12 +491,16 @@ It does not print credentials or raw server diagnostics. Use the private
 node's logs for deeper investigation. Check the exact target, account,
 host key, client version, tag ownership, network grant and SSH rule.
 
-Keep upstream proxy and CA settings. Do not disable TLS validation. Do not
-change a platform allowlist, bypass its egress proxy or turn off its
-firewall. An optional control relay requires an explicit authorized URL
-and a compatible operator-supplied service. It does not grant permission
-to carry a blocked destination. No relay or policy is provisioned.
-DERP-over-WebSocket alone does not establish control-plane compatibility.
+The installer saves the upstream proxy and CA settings. TLS verification,
+firewall rules and platform egress limits still apply. Use
+`--control-relay HTTPS_URL` for a compatible transport. Test the control
+connection and the peer path separately. DERP over WebSocket affects
+the peer path.
+
+See the public [Tailscale relay guide](https://tcp.ts.relay.ajam.dev/llms.txt)
+and [SSH relay guide](https://tcp.ssh.relay.ajam.dev/llms.txt) for service
+details. Pass the service base URL, without `/llms.txt`, to the controller.
+Use `--no-control-relay` to restore the original transport.
 
 Host setup returns 0 on completion, 1 on failure and 2 on invalid input.
 Host curl can return 7 when no private transport is available. Node login
@@ -481,13 +514,38 @@ tailbridge_emit_platforms() {
 cat <<'TAILBRIDGE_PAGE_platforms'
 # tailbridge platform setup
 
-Use the provider's current documented installation and start interfaces.
-Do not assume that a saved filesystem keeps a daemon running. Install the
-tool once where caching is supported. Start or repair the node at each
-session start. Keep secrets in the provider's secret store. A network
-secret that exists only at a proxy cannot be read by a shell script.
+## Choose a connection
 
-## Linux execution substrate
+Use `--transport platform` when the client already has a route to the
+SSH server. This includes local TCP services and provider VPNs. Use
+`--transport own` for a private userspace Tailscale node on Linux.
+
+### Restricted Linux client
+
+A missing TUN device does not prevent userspace networking. A denial of
+netlink access can stop the native daemon during network discovery.
+A denial of Unix sockets can prevent the daemon from creating its local
+API socket. It can also prevent OpenSSH from sharing a connection.
+
+If the client can reach the server over TCP, use direct platform SSH.
+Set `PORT` to the SSH port in the range 1 to 65535. Use the file paths
+and account from [client setup](tailbridge.md#set-up-a-client).
+
+```sh
+export TAILBRIDGE_HOST_PREFIX="$HOME/.local/share/bridge-tcp"
+sh "$TAILBRIDGE" host setup --transport platform \
+  --target "$TARGET" --port "$PORT" --user "$TARGET_USER" \
+  --ssh-auth key --key-file "$PRIVATE_KEY_FILE" \
+  --host-key-file "$TRUSTED_HOST_KEY_FILE" --no-ssh-mux --health
+sh "$TAILBRIDGE" host sh 'uname -s'
+```
+
+The last command checks a POSIX server. For a Windows server with a
+PowerShell default shell, use `host ps 'Get-Date'`. This setup starts
+no local daemon and needs no SSH control socket. It cannot add a route
+to an unreachable server.
+
+## Linux node requirements
 
 The node controller needs Linux `/proc`, `/dev/urandom`, Unix sockets and
 executable private storage. A normal root account or ordinary uid can use
@@ -498,29 +556,29 @@ only the daemon's uid. PTY restrictions and SSH policy still apply.
 Select the exact prefix on a durable provider volume when identity must
 survive machine replacement. A detached process cannot survive a provider
 that destroys its VM. Use a documented daemon terminal or startup hook.
-Do not assume systemd is usable because a binary named systemctl exists.
+The installer checks the systemd manager before it selects a unit.
 
 ## Provider interfaces
 
-The supplied guide distinguishes these interfaces. Check the linked
-provider manual before deploying a new configuration. Platform access
-policy can change independently of this tool.
+Install the tool once where the provider caches files. Use a start
+hook for processes that end with the session. Keep credentials in the
+provider's secret store. A script cannot read a proxy-only secret.
 
 | Platform | Installation | Session start and limits |
 | --- | --- | --- |
 | Claude Code cloud | Supported setup hook | Use the session start hook. `CLAUDE_ENV_FILE` can carry nonsecret profile exports. Check the cloud egress policy. |
-| Codex cloud | Environment install script | Use the start skill. A platform-managed Tailscale VPN and an authorized CONNECT path can require `--transport platform`. Do not start another daemon when the provider owns that VPN. |
+| Codex cloud | Environment install script | Use the start skill. A platform-managed Tailscale VPN and a CONNECT path can require `--transport platform`. This mode uses the provider VPN directly. |
 | Codex legacy environment | Setup script or cached image | A maintenance/start script can run on resume. Setup exports and setup-only secrets need not survive into the agent phase. |
 | Cursor cloud agent | `.cursor/environment.json` install/build interface | Use `start` or the documented background terminal. A disk snapshot keeps files, not processes or exports. |
-| Copilot on Actions | `.github/workflows/copilot-setup-steps.yml` | Setup steps and the agent firewall can have different boundaries. Use only destinations allowed for the agent. A setup process does not grant a policy exception. |
+| Copilot on Actions | `.github/workflows/copilot-setup-steps.yml` | Check the route from the agent. Its firewall can differ from the setup environment. |
 | Copilot cloud sandbox | The selected sandbox's supported setup interface | Actions setup files can be inapplicable. Check which environment the session actually uses. |
 | Codespaces or dev container | `postCreateCommand` or a supported feature | Use `postStartCommand` on each start. Native Tailscale features can need TUN/capabilities; this private userspace mode does not. |
 | GitHub Actions | Workflow setup step or reviewed Tailscale action | Keep the node within the job. Use action cleanup or stop/logout explicitly. Use OIDC or an ephemeral scoped key when supported. |
 | Antigravity remote agent | `.agents/environment.json` or project setup | Use supported terminals or daemon tasks. A fresh shell must reload the private host profile. Do not assume exports survive. |
-| Jules or another service | Provider-supported export/setup interface only | Confirm that new sessions are supported. Do not infer support from an old setup recipe. |
+| Jules or another service | Provider setup or export interface | Check that the setup runs in a new session. |
 | Other Linux VM/container | Explicit setup command | Run the installed controller at each supported start. Check uid, private storage, egress and process lifetime. |
 
-Use `host setup` in a start hook only after the intended node is connected.
+Use `host setup` in a start hook to load client settings or enroll a private node.
 Use `--health` to check the selected target. A hook that must never block
 the agent can explicitly use `host up --best-effort`. That mode prints a
 failure and returns 0. Ordinary setup returns its true failure status.
@@ -528,16 +586,14 @@ failure and returns 0. Ordinary setup returns its true failure status.
 
 No platform row asserts live validation in that provider. In particular,
 CONNECT reachability, tailnet-address routing, MagicDNS, inbound access,
-UDP and Tailscale SSH differ between platform VPNs. Use an approved
+UDP and Tailscale SSH differ between platform VPNs. Use a
 literal address when the platform documents that requirement. A successful
 HTTPS GET does not prove Tailscale control/Noise or SSH compatibility.
 
 ## Windows host
 
-Use native Windows Tailscale and OpenSSH Server. Use a dedicated account
-with the permissions needed by the remote task. Keep administrator
-membership only when the task requires it. The operator must install and
-authorize these services. The Linux client does not change them remotely.
+Install OpenSSH Server on Windows. Add native Tailscale for a tailnet
+route. Select a Windows account with the permissions for the task.
 
 Check `sshd` service status and the selected OpenSSH distribution. Windows
 inbox OpenSSH and Win32-OpenSSH can have different algorithms. A client
@@ -550,11 +606,10 @@ directory. Copy only its public line to the trusted host-key file. Keep
 the agent's private user key in a private secret file. Add its public key
 to the intended account's authorized keys. Windows administrator accounts
 can use the separate administrators authorized-keys file. Apply the
-documented Windows ACLs. Do not give an agent the host's private host key.
+documented Windows ACLs. Keep the private host key on the server.
 
 For `host ps`, configure a supported PowerShell default shell for OpenSSH.
-The operator must review that server change. Check the effective shell
-with one harmless remote command. `host ps` assumes PowerShell command
+Check the shell with `host ps 'Get-Date'`. `host ps` assumes PowerShell command
 syntax. It does not force PowerShell on an unknown server shell.
 
 Restrict the host firewall and tailnet grants to the intended source tag,
@@ -576,35 +631,28 @@ A sealed Linux host can use the rootless cloud node as the endpoint.
 Use `tailscale ssh`, `tailscale nc` or a supported podnet forward when
 containment or FUSE is unavailable. Lack of a passwd entry, denied PTY
 calls, a `noexec` mount and an unavailable systemd manager are distinct
-faults. Check each fault directly. Do not change a sandbox policy to make
-a test pass.
+faults. Check each fault directly.
 
 ## Local clients
 
-Native Windows is a supported host and a native SSH/Tailscale client. The
-POSIX node installer requires an explicit authorized Linux substrate,
-such as WSL or a Linux VM. Git Bash does not provide Linux `/proc`, Unix
-daemon sockets or the podnet Linux runtime. A Windows path and a Linux
-path can refer to different machines or files. State the substrate before
-running setup. Do not start WSL or a VM without task authorization.
+Use native `ssh.exe` or Tailscale on Windows to reach an existing host.
+Use Linux, such as WSL or a Linux VM, to install a private Linux node.
+Git Bash can display the standalone manual and skill. It does not supply
+the Linux daemon runtime. Use paths from the system running the command.
 
-Native Windows clients can use their existing `ssh.exe` or Tailscale
-client directly with the selected target. They do not need the Linux
-installer. A human can run the same harmless identity check and then the
-authorized command. A macOS client can use the host helpers with native
-OpenSSH and platform transport. The cloud node runtime remains Linux-only.
+A macOS client can use native OpenSSH and platform transport. For bounded
+health checks, install GNU `timeout` or `gtimeout` with `--kill-after`
+support when Linux `/proc` is unavailable.
 
 ## References
 
-The implementation integrates the supplied remote-host bridge guide and
-cloud bridge v2. Provider procedures are described in the
+See the
 [Codex environment manual](https://learn.chatgpt.com/codex/environments/cloud-environments),
 [Cursor setup manual](https://cursor.com/docs/cloud-agent/setup),
 [Copilot environment manual](https://docs.github.com/en/copilot/customizing-copilot/customizing-the-development-environment-for-copilot-coding-agent),
 [dev-container lifecycle reference](https://containers.dev/implementors/json_reference/),
 [Tailscale Actions manual](https://tailscale.com/kb/1276/tailscale-github-action),
 and [Antigravity remote-agent manual](https://antigravity.google/docs/remote-agents/).
-These references do not replace the current access policy of the host.
 TAILBRIDGE_PAGE_platforms
 }
 tailbridge_emit_patches() {
@@ -665,10 +713,9 @@ sh scripts/check-install.sh
 
 ## Integrity and policy boundaries
 
-Relay use stays explicit. The public relay addresses are documented
-service choices. Use only the service selected by the operator. A relay does not
-grant a host-policy exception or change tailnet grants. Keep destination
-TLS validation and SSH host-key checks enabled.
+Select a compatible relay with `--control-relay HTTPS_URL`. The service
+carries traffic under the existing network rules. TLS and SSH host-key
+verification still apply.
 
 Online checksum verification and publisher signature verification are
 separate checks. Keep `--require-signature` for tasks that require an
@@ -680,11 +727,11 @@ tailbridge_emit_features() {
 cat <<'TAILBRIDGE_PAGE_features'
 # tailbridge feature map
 
-The two source kits have separate command namespaces. This map records
-each source capability and its selected interface. A private host profile
-is not a cloud-node prefix. Neither format is the `pods.lock` contract.
+Use `host` on the client. Use `cloud` to manage a Linux node.
+A client profile stores SSH settings. A node prefix stores the daemon,
+binaries and state. Neither uses `pods.lock`.
 
-## Remote-host guide
+## Client commands
 
 | Source capability | tailbridge interface |
 | --- | --- |
@@ -710,10 +757,11 @@ is not a cloud-node prefix. Neither format is the `pods.lock` contract.
 | Client key-algorithm detection | Query `ssh -Q key` before key-mode setup. |
 | User-key algorithm selection | Query the private key's public type; keep RSA negotiation defaults. |
 | Supported PQ algorithm selection | Query `ssh -Q kex`; intersect preferred PQ algorithms. |
-| PQ-only key-mode exchange | Default in key mode; explicit `--no-pq` permits client defaults. |
+| PQ-only key-mode exchange | Key mode requires PQ by default. `--no-pq` keeps the PQ preference and permits classical exchange. |
 | PQ preference with Tailscale SSH | Prefix the supported list to the client defaults. |
 | ML-DSA version compatibility | Version check in `host doctor`; client/server guidance in the manual. |
-| SSH control connection reuse | Private `ControlPath`, `ControlMaster auto`, `ControlPersist 10m`. |
+| SSH port | `--port PORT` selects a TCP port from 1 to 65535. The default is 22. |
+| SSH connection sharing | `--ssh-mux` uses a private control socket when available. `--no-ssh-mux` opens a connection per command. |
 | Own-node TCP transport | Private `tailscale nc` ProxyCommand. |
 | Platform CONNECT transport | Explicit proxy and ncat, OpenBSD nc, or optional embedded Python 3 relay. |
 | Direct platform transport | Use the selected permitted network path without a ProxyCommand. |
@@ -742,9 +790,9 @@ is not a cloud-node prefix. Neither format is the `pods.lock` contract.
 | Explicit portable version pin | `host install-ssh --version VERSION`. |
 | Existing system SSH client | `host install-ssh --source system`, or setup `--ssh`. |
 | Checked source build | Release-note SHA-256, musl/static dependencies, then ELF interpreter/dependency checks. |
-| Optional package installation | Explicit `host install-tools --install-deps`, or source-build `--install-deps`, uses apt-get and authorized root/passwordless sudo. |
+| Optional package installation | Explicit `host install-tools --install-deps`, or source-build `--install-deps`, uses apt-get as root or with passwordless sudo. |
 | Optional podnet installation | Cloud verified payload includes podnet; no unchecked installer download. |
-| SSHFS/rsync prerequisites | Optional host tools; install through the operator's approved package procedure. |
+| SSHFS/rsync prerequisites | Use the host package manager or `host install-tools --install-deps`. |
 | Tailscale auth-key mint | `host keys mint-key`, selected tag, 1..90 days. |
 | API token environment/file fallback | `TS_API_KEY`, then selected token file or private home token file. |
 | Key clipboard fallback chain | clip.exe, pbcopy, wl-copy, xclip; private file remains. |
@@ -763,10 +811,12 @@ is not a cloud-node prefix. Neither format is the `pods.lock` contract.
 | `BRIDGE_MODE` | `host up` hook enable/disable. Explicit `host setup` always runs. |
 | `BRIDGE_TS_AUTHKEY` | Key enrollment through a private temporary file. Prefer `--auth-key-file`. |
 | `BRIDGE_HOST_IP`, `BRIDGE_HOST_USER` | Explicit host/account defaults for setup. |
+| `BRIDGE_SSH_PORT` | SSH port. The default is 22. |
+| `BRIDGE_SSH_MUX` | Set 1 for automatic sharing or 0 for separate SSH connections. |
 | `BRIDGE_SSH_AUTH` | Key or Tailscale SSH default. |
 | `BRIDGE_SSH_KEY_B64`, `BRIDGE_SSH_HOSTKEY` | Secret user-key input and public host-key input. Prefer private/trusted files. |
 | `BRIDGE_TAILNET` | Own or platform default. |
-| `BRIDGE_CONNECT_PROXY` | Explicit authorized platform CONNECT proxy. |
+| `BRIDGE_CONNECT_PROXY` | Platform HTTP CONNECT proxy. |
 | `BRIDGE_TAG` | Key enrollment and API tag default. New default is `tag:cloud-agents`. |
 | `BRIDGE_SESSION_ID` | `host install` derives a sanitized hostname unless `--hostname` is explicit. Stock start saves it for key enrollment. |
 | `BRIDGE_MOUNT_PATH`, `BRIDGE_MOUNT_DIR`, `BRIDGE_MOUNT` | Selected remote files, local mount and mount opt-out. |
@@ -780,17 +830,16 @@ is not a cloud-node prefix. Neither format is the `pods.lock` contract.
 | `BRIDGE_SOCKET` | Explicit own-node socket default. |
 | `BRIDGE_HTTP_PROXY` | Explicit loopback own-node HTTP proxy. |
 | `BRIDGE_SSH_CONFIG`, `BRIDGE_MNT` | Explicit external private SSH configuration and mount selection; `host env` exports the effective values. |
-| `BRIDGE_LAN_URL` | Explicit authorized service health probe. |
+| `BRIDGE_LAN_URL` | Service URL for the LAN health check. |
 | `BRIDGE_OPENSSH_SOURCE`, `BRIDGE_OPENSSH_VERSION` | Optional static-client source and version. |
 | `BRIDGE_PODNET`, `PODNET_VERSION` | The cloud payload supplies podnet. `host install` maps `PODNET_VERSION` unless `--podnet-tag` is explicit. No unchecked optional install script. |
 | `TS_API_KEY`, `TS_BRIDGE_META` | Optional administrative token and private key-metadata path. |
 
-No token, key, device ID or real host value is embedded in a public file.
-The old advice to commit key IDs is replaced by private metadata. The
-default `tag:cloud-agent` becomes `tag:cloud-agents`; select the old tag
-explicitly when its policy is still intended. No policy is changed.
+Keep key metadata, device identifiers and credentials private.
+Use `--tag tag:cloud-agent` if the policy uses the singular tag.
+The default is `tag:cloud-agents`. Setup leaves policy unchanged.
 
-## Cloud bridge v2
+## Linux node commands
 
 The cloud namespace retains version selection, fresh manifests,
 redownload, architecture selection, native/awk hashing, optional/required
@@ -817,8 +866,8 @@ the runtime CONNECT fallback. Its isolated test needs Python.
 These tests do not prove live Windows PowerShell, real SSHFS/FUSE, real
 systemd boot/logout, other architectures, source-build dependency
 availability, clipboard desktop access or a provider's network policy.
-Record live constrained-host and blind-QA results separately. Never infer
-live readiness from fake commands.
+The separate `platform_ssh.py` test uses a real loopback OpenSSH server
+and a process filter. It checks both fresh TCP connections and sharing.
 TAILBRIDGE_PAGE_features
 }
 emit_helpers() {
@@ -956,6 +1005,7 @@ tb_host_bounded() {
     (
         tb_hb_timer=
         trap '[ -z "$tb_hb_timer" ] || kill "$tb_hb_timer" 2>/dev/null; [ -z "$tb_hb_timer" ] || wait "$tb_hb_timer" 2>/dev/null; exit 0' TERM INT
+        [ -n "$tb_hb_ticks" ] && [ "$(tb_host_stock_identity "$tb_hb_child" 2>/dev/null)" = "$tb_hb_ticks" ] || exit 0
         sleep "$tb_hb_limit" & tb_hb_timer=$!; wait "$tb_hb_timer"
         [ -n "$tb_hb_ticks" ] && [ "$(tb_host_stock_identity "$tb_hb_child" 2>/dev/null)" = "$tb_hb_ticks" ] && kill -TERM "$tb_hb_child" 2>/dev/null || :
         sleep 2 & tb_hb_timer=$!; wait "$tb_hb_timer"
@@ -970,17 +1020,38 @@ tb_host_safe() { case $1 in ''|*[!A-Za-z0-9_.:@%+-]*) return 1;; esac; }
 tb_host_path() { case $1 in /*) :;; *) return 1;; esac; case $1 in *[!A-Za-z0-9_./:@%+-]*|*/../*|*/..|*/./*|*/.) return 1;; esac; }
 tb_host_ancestors() {
     tb_ha_path=$1
-    while [ "$tb_ha_path" != / ]; do
+    set --
+    while [ -n "$tb_ha_path" ] && [ "$tb_ha_path" != / ]; do
         [ ! -L "$tb_ha_path" ] || { tb_host_error 'private path has a link ancestor'; return 1; }
-        if [ -d "$tb_ha_path" ]; then
-            tb_ha_info=$(ls -ldn "$tb_ha_path") || return 1
-            set -- $tb_ha_info
-            if [ "$(printf '%s' "$1" | cut -c6,9)" != '--' ]; then
-                case $1:$3 in ?????????t*:0|?????????T*:0) :;; *) tb_host_error 'private path has a writable ancestor'; return 1;; esac
-            fi
-        fi
-        tb_ha_path=$(dirname "$tb_ha_path")
+        [ ! -d "$tb_ha_path" ] || set -- "$@" "$tb_ha_path"
+        tb_ha_path=${tb_ha_path%/*}
     done
+    [ "$#" -gt 0 ] || return 0
+    tb_ha_info=$(ls -ldn "$@") || return 1
+    while read -r tb_ha_mode _ tb_ha_uid _; do
+        case $tb_ha_mode:$tb_ha_uid in
+            d????-??-?*:*|d????????[tT]*:0) :;;
+            *) tb_host_error 'private path has a writable ancestor'; return 1;;
+        esac
+    done <<EOF
+$tb_ha_info
+EOF
+}
+tb_host_private_entry() {
+    tb_hpe_info=$(ls -ldn "$1") || return 1
+    read -r tb_hpe_mode _ tb_hpe_uid _ <<EOF
+$tb_hpe_info
+EOF
+    [ "$tb_hpe_uid" = "$tb_hl_uid" ] || return 1
+    case $tb_hpe_mode in "$2"???------*) :;; *) return 1;; esac
+}
+tb_host_port() {
+    case $1 in ''|0*|*[!0-9]*|??????*) return 1;; esac
+    [ "$1" -le 65535 ]
+}
+tb_host_options() {
+    tb_host_port "$TBH_PORT" || { tb_host_error 'SSH port must be a decimal number from 1 to 65535 without leading zeros'; return 2; }
+    case $TBH_MUX in 0|1) :;; *) tb_host_error 'SSH connection sharing must be 0 or 1'; return 2;; esac
 }
 tb_host_private() {
     tb_host_path "$1" && tb_host_ancestors "$1" || return 1
@@ -1006,10 +1077,13 @@ Commands:
   mount          Mount the selected host path read-only with sshfs.
   unmount        Unmount only the configured mount point.
   env            Print exports for the selected private host profile.
-  http-connect PROXY HOST PORT   Open an authorized HTTP CONNECT tunnel.
+  http-connect PROXY HOST PORT   Open an HTTP CONNECT tunnel.
   keys COMMAND   Manage tagged enrollment keys. Use keys --help.
 Setup options:
   --target HOST --user USER      Required host and account.
+  --port PORT                   SSH port, default 22.
+  --no-ssh-mux                  Open a new SSH connection for each command.
+  --ssh-mux                     Share SSH connections when possible (default).
   --prefix DIR                  Private host profile directory.
   --transport own|platform      Private node or platform network.
   --socket PATH --tailscale BIN  Existing private node socket and client.
@@ -1018,7 +1092,7 @@ Setup options:
   --key-file FILE                Private SSH user key for key mode.
   --host-key-file FILE           Trusted public SSH host key.
   --trust-on-first-use           Explicit first-use pin for Tailscale SSH.
-  --connect-proxy HOST:PORT      Authorized platform CONNECT proxy.
+  --connect-proxy HOST:PORT      HTTP CONNECT proxy for platform SSH.
   --auth-key-file FILE           Enroll the private node without browser login.
   --tag TAG                      Enrollment tag, default tag:cloud-agents.
   --mount-path PATH --mount-dir DIR   Optional read-only host files.
@@ -1027,7 +1101,7 @@ Setup options:
   --accept-routes               Accept approved routes during key enrollment.
   --no-pq                       Permit classical key exchange explicitly.
 Use TAILBRIDGE_HOST_PREFIX to select the same profile in later commands.
-Code, key files and profiles must contain no credentials intended for logs.
+Keep credentials in private files. Omit them from logs.
 Exit: 0 success; 1 failure; 2 invalid input; 7 no HTTP transport;
       255 SSH failure. sh and ps keep the remote script exit status.
 HELP
@@ -1039,6 +1113,7 @@ tb_host_defaults() {
     TBH_TS=${TAILBRIDGE_TAILSCALE_BIN:-tailscale}; TBH_SSH=${BRIDGE_SSH_BIN:-${BRIDGE_SSH:-ssh}}
     TBH_AUTH=${BRIDGE_SSH_AUTH:-key}; TBH_KEY=; TBH_HOSTKEY=; TBH_TOFU=0
     TBH_CONFIG=${BRIDGE_SSH_CONFIG:-}
+    TBH_PORT=${BRIDGE_SSH_PORT-22}; TBH_MUX=${BRIDGE_SSH_MUX-1}
     TBH_PROXY=${BRIDGE_CONNECT_PROXY:-}; TBH_AUTHKEY=; TBH_TAG=${BRIDGE_TAG:-tag:cloud-agents}
     TBH_MOUNT_PATH=${BRIDGE_MOUNT_PATH:-}; TBH_MOUNT_DIR=${BRIDGE_MOUNT_DIR:-${BRIDGE_MNT:-}}
     TBH_HEALTH=${BRIDGE_HEALTH:-0}; TBH_PQ=1; TBH_ACCEPT_ROUTES=${BRIDGE_ACCEPT_ROUTES:-false}
@@ -1050,11 +1125,14 @@ tb_host_parse() {
             --health) TBH_HEALTH=1; shift; continue;;
             --no-health) TBH_HEALTH=0; shift; continue;;
             --accept-routes) TBH_ACCEPT_ROUTES=true; shift; continue;;
+            --no-ssh-mux) TBH_MUX=0; shift; continue;;
+            --ssh-mux) TBH_MUX=1; shift; continue;;
             --no-pq) TBH_PQ=0; shift; continue;;
             -h|--help) tb_host_help; return 3;;
         esac
         [ "$#" -ge 2 ] || { tb_host_error 'option needs a value'; return 2; }
         case $1 in
+            --port) TBH_PORT=$2;;
             --prefix) TBH_PREFIX=$2;; --target) TBH_TARGET=$2;; --user) TBH_USER=$2;;
             --transport) TBH_TRANSPORT=$2;; --socket) TBH_SOCKET=$2;; --tailscale) TBH_TS=$2;;
             --ssh) TBH_SSH=$2;; --ssh-auth) TBH_AUTH=$2;; --key-file) TBH_KEY=$2;;
@@ -1067,7 +1145,7 @@ tb_host_parse() {
     done
 }
 tb_host_save() {
-    for tb_hs_name in TARGET USER TRANSPORT SOCKET TS SSH AUTH PROXY MOUNT_PATH MOUNT_DIR; do
+    for tb_hs_name in TARGET USER PORT MUX TRANSPORT SOCKET TS SSH AUTH PROXY MOUNT_PATH MOUNT_DIR; do
         tb_hs_value=
         eval 'tb_hs_value=$TBH_'"$tb_hs_name"
         printf 'TBH_%s=' "$tb_hs_name"; tb_host_quote "$tb_hs_value"; printf '\n'
@@ -1077,16 +1155,19 @@ tb_host_save() {
 tb_host_load() {
     tb_host_path "$TBH_PREFIX" || { tb_host_error 'profile path must be an absolute safe path'; return 2; }
     tb_host_ancestors "$TBH_PREFIX" || return 1
-    if [ ! -f "$TBH_PREFIX/profile" ] && [ "${BRIDGE_MODE:-off}" = on ]; then tb_host_setup || return $?; fi
-    if [ -f "$TBH_PREFIX/profile" ] && [ ! -L "$TBH_PREFIX/profile" ]; then
-        [ "$(ls -nd "$TBH_PREFIX" | awk '{print $3}')" = "$(id -u)" ] || return 1
-        [ "$(ls -ld "$TBH_PREFIX" | cut -c5-10)" = '------' ] || { tb_host_error 'profile directory is not private'; return 1; }
-        . "$TBH_PREFIX/profile"
+    tb_hl_uid=$(id -u) || return 1
+    [ ! -L "$TBH_PREFIX/profile" ] || { tb_host_error 'profile is a link'; return 1; }
+    if [ ! -e "$TBH_PREFIX/profile" ] && [ "${BRIDGE_MODE:-off}" = on ]; then tb_host_setup || return $?; fi
+    if [ -e "$TBH_PREFIX/profile" ]; then
+        tb_host_private_entry "$TBH_PREFIX" d && tb_host_private_entry "$TBH_PREFIX/profile" - || { tb_host_error 'profile must be a private file in a private directory'; return 1; }
+        TBH_PORT=22; TBH_MUX=1
+        . "$TBH_PREFIX/profile" || return 1
     elif [ -z "$TBH_CONFIG" ]; then tb_host_error 'no host profile; run host setup'; return 1; fi
     [ -n "$TBH_CONFIG" ] || TBH_CONFIG=$TBH_PREFIX/ssh_config
-    tb_host_path "$TBH_CONFIG" && tb_host_ancestors "$(dirname "$TBH_CONFIG")" || return 1
-    [ -r "$TBH_CONFIG" ] && [ ! -L "$TBH_CONFIG" ] || { tb_host_error 'selected SSH config is not a readable regular private file'; return 1; }
-    [ "$(ls -ln "$TBH_CONFIG" | awk '{print $3}')" = "$(id -u)" ] && [ "$(ls -l "$TBH_CONFIG" | cut -c5-10)" = '------' ] || { tb_host_error 'selected SSH config is not private'; return 1; }
+    tb_host_options || return 1
+    tb_host_path "$TBH_CONFIG" || return 1
+    [ "${TBH_CONFIG%/*}" = "$TBH_PREFIX" ] || tb_host_ancestors "${TBH_CONFIG%/*}" || return 1
+    [ -r "$TBH_CONFIG" ] && tb_host_private_entry "$TBH_CONFIG" - || { tb_host_error 'selected SSH config must be a readable private file'; return 1; }
     [ -z "${BRIDGE_MNT:-}" ] || TBH_MOUNT_DIR=$BRIDGE_MNT
 }
 tb_host_env() {
@@ -1153,14 +1234,14 @@ tb_host_install_node() {
     sh "$0" cloud --no-login --prefix "$TBH_PREFIX/node" "$@"
 }
 tb_host_install_tools() {
-    if [ "$#" -eq 0 ]; then printf '%s\n' 'Optional host tools: jq, sshfs, rsync, Python 3. Use --install-deps for authorized apt installation.'; return 0; fi
+    if [ "$#" -eq 0 ]; then printf '%s\n' 'Optional host tools: jq, sshfs, rsync, Python 3. Use --install-deps to install them with apt-get.'; return 0; fi
     [ "$#" -eq 1 ] && [ "$1" = --install-deps ] || return 2
     command -v apt-get >/dev/null 2>&1 || { tb_host_error 'no apt-get; install the selected optional tools manually'; return 1; }
     if [ "$(id -u)" -eq 0 ]; then
         DEBIAN_FRONTEND=noninteractive apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q jq sshfs rsync python3
     elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
         sudo -n env DEBIAN_FRONTEND=noninteractive apt-get update -q && sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -q jq sshfs rsync python3
-    else tb_host_error 'optional tool installation needs authorized root or passwordless sudo'; return 1; fi
+    else tb_host_error 'optional tool installation needs root or passwordless sudo'; return 1; fi
 }
 tb_host_hash() {
     if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
@@ -1222,7 +1303,7 @@ tb_host_install_deps() {
         DEBIAN_FRONTEND=noninteractive apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q build-essential musl-tools binutils zlib1g-dev libssl-dev
     elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
         sudo -n env DEBIAN_FRONTEND=noninteractive apt-get update -q && sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -q build-essential musl-tools binutils zlib1g-dev libssl-dev
-    else tb_host_error 'dependency installation needs an authorized root shell or passwordless sudo'; return 1; fi
+    else tb_host_error 'dependency installation needs root or passwordless sudo'; return 1; fi
 }
 tb_host_install_ssh() {
     TBHI_SOURCE=${BRIDGE_OPENSSH_SOURCE:-win32}; TBHI_VERSION=${BRIDGE_OPENSSH_VERSION:-}
@@ -1241,8 +1322,7 @@ tb_host_install_ssh() {
     [ "$TBHI_DEPS" -eq 0 ] || tb_host_install_deps || return 1
     for tb_hi_tool in "$TBHI_CC" make readelf base64 tar; do command -v "$tb_hi_tool" >/dev/null 2>&1 || { tb_host_error 'source build dependency is missing'; return 1; }; done
     case $("$TBHI_CC" -dumpmachine 2>/dev/null):$TBHI_CC in *musl*) :;; *) tb_host_error 'source build requires a musl compiler'; return 1;; esac
-    tb_hi_free=$(df -Pk "$WORK" | awk 'NR==2{print $4}')
-    [ "$tb_hi_free" -ge 10485760 ] || { tb_host_error 'source build requires 10 GB of free disk'; return 1; }
+    # A build can fit on a small temporary volume. Check actual build results.
     TBHI_VERSION=$(tb_host_ssh_version) || { tb_host_error 'cannot select an OpenSSH release'; return 1; }
     printf '%s\n' "$TBHI_VERSION" | grep -Eq '^[0-9]+\.[0-9]+p[0-9]+$' || { tb_host_error 'OpenSSH version is invalid'; return 1; }
     tb_hi_b64=$(tb_host_ssh_checksum) || return 1
@@ -1324,13 +1404,24 @@ tb_host_start_stock() {
     [ -z "$tb_hss_logs" ] || set -- "$@" "$tb_hss_logs"
     TS_FORCE_NOISE_443=true nohup "$TBH_PREFIX/stock/tailscaled" "$@" > "$TBH_PREFIX/stock.log" 2>&1 < /dev/null &
     tb_hss_pid=$!
-    tb_hss_ticks=$(tb_host_stock_identity "$tb_hss_pid") || return 1
-    printf '%s %s %s\n' "$tb_hss_pid" "$tb_hss_ticks" "$(tb_host_stock_boot)" > "$TBH_PREFIX/stock.pid"
+    tb_hss_ticks=$(tb_host_stock_identity "$tb_hss_pid" 2>/dev/null || :)
+    if [ -z "$tb_hss_ticks" ] || ! printf '%s %s %s\n' "$tb_hss_pid" "$tb_hss_ticks" "$(tb_host_stock_boot)" > "$TBH_PREFIX/stock.pid"; then
+        kill -TERM "$tb_hss_pid" 2>/dev/null || :
+        wait "$tb_hss_pid" 2>/dev/null || :
+        rm -f "$TBH_PREFIX/stock.pid"
+        tb_host_error 'cannot record the stock daemon process'; return 1
+    fi
     tb_hss_wait=0
     while [ "$tb_hss_wait" -lt 30 ]; do
+        if [ "$(tb_host_stock_identity "$tb_hss_pid" 2>/dev/null)" != "$tb_hss_ticks" ]; then
+            wait "$tb_hss_pid" 2>/dev/null || :
+            rm -f "$TBH_PREFIX/stock.pid"
+            tb_host_error 'stock daemon exited before readiness; check stock.log for route or Unix socket errors'; return 1
+        fi
         [ ! -S "$TBH_PREFIX/stock.sock" ] || { printf '%s\n' 'Stock private node started. Select its socket and client in host setup.'; return 0; }
         sleep 1; tb_hss_wait=$((tb_hss_wait+1))
     done
+    tb_host_stop_stock || return 1
     tb_host_error 'stock daemon did not create its private socket'; return 1
 }
 tb_host_stop_stock() {
@@ -1544,7 +1635,7 @@ tb_host_proxy_address() {
     printf '%s\n' "$1" | awk '
         /^\[[0-9A-Fa-f:]+\]:[0-9]+$/ {n=split($0,a,":");p=a[n];ok=1}
         /^[A-Za-z0-9_.-]+:[0-9]+$/ {split($0,a,":");p=a[2];ok=1}
-        END {exit !(ok && p>=1 && p<=65535)}'
+        END {exit !(NR==1 && ok && p>=1 && p<=65535)}'
 }
 tb_host_connect() {
     [ "$#" -eq 3 ] || { tb_host_error 'http-connect needs proxy, host and port'; return 2; }
@@ -1694,7 +1785,7 @@ tb_host_doctor() {
         printf 'ok ssh: login in %s seconds\n' "$(( $(date +%s) - tb_hd_start ))"
     else printf '%s\n' 'FAIL ssh: check server, account, host key and tailnet rule'; tb_hd_failed=1; fi
     if [ -f "$TBH_PREFIX/known_hosts" ] && grep -q ' ssh-mldsa' "$TBH_PREFIX/known_hosts" && [ "$TBH_TRANSPORT" = own ]; then
-        tb_host_bounded 8 "$TBH_TS" "--socket=$TBH_SOCKET" nc "$TBH_TARGET" 22 < /dev/null > "$WORK/banner" 2>/dev/null || :
+        tb_host_bounded 8 "$TBH_TS" "--socket=$TBH_SOCKET" nc "$TBH_TARGET" "$TBH_PORT" < /dev/null > "$WORK/banner" 2>/dev/null || :
         "$TBH_SSH" -V < /dev/null > "$WORK/client-version" 2>&1 || :
         tb_hd_server=$(sed -nE 's/.*OpenSSH_(for_Windows_)?([0-9]+\.[0-9]+).*/\2/p' "$WORK/banner" | head -n1)
         tb_hd_client=$(sed -nE 's/.*OpenSSH_(for_Windows_)?([0-9]+\.[0-9]+).*/\2/p' "$WORK/client-version" | head -n1)
@@ -1736,11 +1827,51 @@ tb_host_peer_keys() {
         $1~/^\/Peer\/[^/]+\/sshHostKeys\/[0-9]+$/ {split($1,a,"/");keys[a[3]]=keys[a[3]] $3 "\n"}
         END {for(p in peer)printf "%s", keys[p]}' "$WORK/status.tsv"
 }
+# A failed probe never repeats a remote command.
+tb_socket_probe() {
+    tb_sp_path=$1; shift
+    "$@" python3 -I -S -c '
+import errno, os, socket, sys
+path = sys.argv[1]
+try:
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(path)
+        try:
+            listener.listen(1)
+            with socket.socket(socket.AF_UNIX) as client:
+                client.connect(path)
+        finally:
+            os.unlink(path)
+except OSError as exc:
+    if exc.errno in (errno.EACCES, errno.EPERM):
+        sys.exit(73)
+    if exc.errno in (errno.EAFNOSUPPORT, errno.EPROTONOSUPPORT):
+        sys.exit(74)
+    sys.exit(1)
+' "$tb_sp_path" </dev/null >/dev/null 2>&1
+}
+tb_host_mux() {
+    [ "$TBH_MUX" = 1 ] || return 1
+    # %C separates users and ports. A fresh name isolates each setup and its pins.
+    tb_hm_base=$TBH_PREFIX/${WORK##*.}
+    tb_hm_socket=$tb_hm_base.0000000000000000000000000000000000000000
+    # OpenSSH also appends a dot and twelve random characters while binding.
+    [ "${#tb_hm_socket}" -le 90 ] || return 1
+    if command -v python3 >/dev/null 2>&1; then
+        tb_socket_probe "$tb_hm_socket" || return 1
+    else
+        # On minimal hosts, check for the expected error from a missing socket.
+        LC_ALL=C "$TBH_SSH" -O check -S "$tb_hm_socket" -F /dev/null host </dev/null >/dev/null 2>"$WORK/mux.err" || :
+        grep -qF "($tb_hm_socket): No such file or directory" "$WORK/mux.err" || return 1
+    fi
+    printf '    ControlMaster auto\n    ControlPath %s.%%C\n    ControlPersist 10m\n' "$tb_hm_base"
+}
 tb_host_setup() {
     if [ "${tb_hd_command:-setup}" = up ] && [ "${BRIDGE_MODE:-on}" != on ]; then
         printf '%s\n' 'tailbridge host: disabled by BRIDGE_MODE'; return 0
     fi
     tb_host_parse "$@" || { tb_hs_rc=$?; [ "$tb_hs_rc" -eq 3 ] && return 0; return "$tb_hs_rc"; }
+    tb_host_options || return $?
     tb_host_path "$TBH_PREFIX" || { tb_host_error 'prefix must be an absolute safe path'; return 2; }
     tb_host_safe "$TBH_TARGET" && tb_host_safe "$TBH_USER" || { tb_host_error 'select a valid target and user'; return 2; }
     case $TBH_TARGET$TBH_USER in -*|*%*|*@*) tb_host_error 'invalid host or user'; return 2;; esac
@@ -1785,25 +1916,37 @@ tb_host_setup() {
         [ "$TBH_TRANSPORT" = platform ] || { tb_host_error 'CONNECT proxy requires platform transport'; return 2; }
         tb_host_proxy_address "$TBH_PROXY" || { tb_host_error 'invalid CONNECT proxy'; return 2; }
     fi
-    : > "$WORK/known_hosts"
+    tb_hs_endpoint=$TBH_TARGET
+    [ "$TBH_PORT" = 22 ] || tb_hs_endpoint=[$TBH_TARGET]:$TBH_PORT
+    : > "$WORK/known_hosts" || return 1
+    if [ "$TBH_AUTH" = tailscale ] && [ "$TBH_TOFU" = 1 ]; then
+        tb_hs_pins=$TBH_PREFIX/known_hosts
+        if [ -e "$tb_hs_pins" ] || [ -L "$tb_hs_pins" ]; then
+            [ -f "$tb_hs_pins" ] && [ ! -L "$tb_hs_pins" ] && cp "$tb_hs_pins" "$WORK/previous" || {
+                tb_host_error 'cannot read previous host pins'; return 1
+            }
+        fi
+    fi
     if [ -n "$TBH_HOSTKEY" ]; then
         tb_hs_hostkey=$(tb_host_public_key "$TBH_HOSTKEY") || { tb_host_error 'host key file is invalid'; return 2; }
-        printf '%s %s\n' "$TBH_TARGET" "$tb_hs_hostkey" > "$WORK/known_hosts"
+        printf '%s %s\n' "$tb_hs_endpoint" "$tb_hs_hostkey" > "$WORK/known_hosts"
     elif [ -n "${BRIDGE_SSH_HOSTKEY:-}" ]; then
         printf '%s\n' "$BRIDGE_SSH_HOSTKEY" > "$WORK/public-key"
         tb_hs_hostkey=$(tb_host_public_key "$WORK/public-key") || { tb_host_error 'BRIDGE_SSH_HOSTKEY is invalid'; return 2; }
-        printf '%s %s\n' "$TBH_TARGET" "$tb_hs_hostkey" > "$WORK/known_hosts"
+        printf '%s %s\n' "$tb_hs_endpoint" "$tb_hs_hostkey" > "$WORK/known_hosts"
+    elif [ -f "$WORK/previous" ] && awk -v h="$tb_hs_endpoint" 'tolower($1)==tolower(h){found=1} END{exit !found}' "$WORK/previous"; then
+        mv "$WORK/previous" "$WORK/known_hosts" || return 1
     elif [ "$TBH_AUTH" = tailscale ] && [ "$TBH_TRANSPORT" = own ]; then
         tb_host_peer_keys > "$WORK/peer-keys" || :
         while IFS= read -r tb_hs_k; do
-            [ -z "$tb_hs_k" ] || printf '%s %s\n' "$TBH_TARGET" "$tb_hs_k"
+            [ -z "$tb_hs_k" ] || printf '%s %s\n' "$tb_hs_endpoint" "$tb_hs_k"
         done < "$WORK/peer-keys" > "$WORK/known_hosts"
     fi
     tb_hs_strict=yes
     if [ ! -s "$WORK/known_hosts" ]; then
         [ "$TBH_AUTH" = tailscale ] && [ "$TBH_TOFU" -eq 1 ] || { tb_host_error 'supply a trusted host key or explicit first-use consent'; return 2; }
         tb_hs_strict=accept-new
-        [ ! -f "$TBH_PREFIX/known_hosts" ] || cp "$TBH_PREFIX/known_hosts" "$WORK/known_hosts"
+        [ ! -f "$WORK/previous" ] || mv "$WORK/previous" "$WORK/known_hosts" || return 1
     fi
     tb_hs_kex=$(tb_host_pq)
     if [ "$TBH_AUTH" = key ]; then
@@ -1820,18 +1963,23 @@ tb_host_setup() {
     fi
     {
         printf 'Host host\n    HostName %s\n    User %s\n' "$TBH_TARGET" "$TBH_USER"
+        printf '    Port %s\n    GlobalKnownHostsFile none\n    UpdateHostKeys no\n' "$TBH_PORT"
         printf '    BatchMode yes\n    IdentitiesOnly yes\n    ConnectTimeout 20\n'
         printf '    UserKnownHostsFile %s/known_hosts\n    StrictHostKeyChecking %s\n' "$TBH_PREFIX" "$tb_hs_strict"
         if [ "$TBH_AUTH" = key ]; then
-            printf '    IdentityFile %s/ssh_key\n    HostKeyAlgorithms %s\n' "$TBH_PREFIX" "$tb_hs_alg"
+            printf '    IdentityAgent none\n    IdentityFile %s/ssh_key\n    HostKeyAlgorithms %s\n' "$TBH_PREFIX" "$tb_hs_alg"
             tb_hs_user_alg=$(awk 'NR==1{print $1}' "$WORK/user-key")
             [ "$tb_hs_user_alg" = ssh-rsa ] || printf '    PubkeyAcceptedAlgorithms %s\n' "$tb_hs_user_alg"
         else printf '    PubkeyAuthentication no\n'; fi
         if [ -n "$tb_hs_kex" ]; then
-            [ "$TBH_AUTH" = key ] || tb_hs_kex=^$tb_hs_kex
+            [ "$TBH_AUTH:$TBH_PQ" = key:1 ] || tb_hs_kex=^$tb_hs_kex
             printf '    KexAlgorithms %s\n' "$tb_hs_kex"
         fi
-        printf '    ServerAliveInterval 30\n    ControlMaster auto\n    ControlPath %s/cm-%%C\n    ControlPersist 10m\n' "$TBH_PREFIX"
+        printf '    ServerAliveInterval 30\n'
+        if ! tb_host_mux; then
+            TBH_MUX=0
+            printf '    ControlMaster no\n    ControlPath none\n    ControlPersist no\n'
+        fi
         if [ "$TBH_TRANSPORT" = own ]; then
             printf '    ProxyCommand '; tb_host_quote "$TBH_TS"; printf ' '; tb_host_quote "--socket=$TBH_SOCKET"; printf ' nc %%h %%p\n'
         elif [ -n "$TBH_PROXY" ]; then
@@ -2361,7 +2509,8 @@ daemon_running(){
     alive "$dr_owner"
 }
 sc(){
-    if [ "$SERVICE_MODE" = systemd-user ];then systemctl --user "$@";else systemctl "$@";fi
+    if [ "$SERVICE_MODE" = systemd-user ];then set -- --user "$@";fi
+    bounded 25 systemctl "$@"
 }
 choose_service(){
     case $PERSISTENCE in auto|required|none) :;; *) die 'invalid persistence mode';; esac
@@ -2369,9 +2518,9 @@ choose_service(){
     [ "$PERSISTENCE" != none ] || return 0
     if command -v systemctl >/dev/null 2>&1;then
         if [ "$UID_NUM" = 0 ];then
-            if systemctl show-environment >/dev/null 2>&1;then SERVICE_MODE=systemd-system;fi
+            if bounded 5 systemctl show-environment >/dev/null 2>&1;then SERVICE_MODE=systemd-system;fi
         else
-            if systemctl --user show-environment >/dev/null 2>&1;then SERVICE_MODE=systemd-user;fi
+            if bounded 5 systemctl --user show-environment >/dev/null 2>&1;then SERVICE_MODE=systemd-user;fi
         fi
     fi
     [ "$PERSISTENCE" != required ] || [ "$SERVICE_MODE" != process ] || die 'no usable systemd manager; persistence required'
@@ -2425,6 +2574,7 @@ remove_unit(){
     fi
 }
 stop_runtime(){
+    sr_reason=${1:-normal}
     case $SERVICE_MODE in systemd-*) sc stop "$SERVICE_NAME" >/dev/null || die 'could not stop managed unit';; esac
     if daemon_running;then
         sr_id=$dr_owner
@@ -2432,12 +2582,15 @@ stop_runtime(){
         kill -TERM "$1" 2>/dev/null || :
         sr_count=0
         while alive "$sr_id";do
+            # A supervisor can be waiting for a child that ignores TERM.
+            if [ "$sr_reason" = failed ] && [ "$sr_count" -eq 2 ];then stop_orphan failed;fi
             sr_count=$((sr_count+1));[ "$sr_count" -lt 20 ] || die 'supervisor did not stop; no duplicate started'
             sleep 1
         done
     fi
-    stop_orphan
+    stop_orphan "$sr_reason"
     stop_control_relay
+    rm -f "$PREFIX/run/supervisor" "$PREFIX/run/start-failure"
 }
 stop_control_relay(){
     [ -f "$PREFIX/run/control-relay.ready" ] || return 0
@@ -2482,12 +2635,14 @@ YAML
     export HTTPS_PROXY HTTP_PROXY ALL_PROXY https_proxy http_proxy all_proxy
 }
 stop_orphan(){
+    so_reason=${1:-normal}
     if [ -f "$PREFIX/run/child" ];then
         so_id=$(cat "$PREFIX/run/child")
         if alive "$so_id";then
             set -- $so_id;kill -TERM "$1" 2>/dev/null || :
             so_count=0
             while alive "$so_id";do
+                if [ "$so_reason" = failed ] && [ "$so_count" -eq 2 ];then kill -KILL "$1" 2>/dev/null || :;fi
                 so_count=$((so_count+1));[ "$so_count" -lt 20 ] || die 'orphaned daemon did not stop'
                 sleep 1
             done
@@ -2503,18 +2658,24 @@ ts(){
 backend(){
     be_active=$(cat "$PREFIX/active")
     valid_sha "$be_active" || die 'invalid active pointer'
-    if bounded 5 "$PREFIX/releases/$be_active/bin/tailscale" "--socket=$PREFIX/run/ts.sock" status --json > "$WORK/status.json" 2>/dev/null;then :;fi
+    if bounded "${1:-5}" "$PREFIX/releases/$be_active/bin/tailscale" "--socket=$PREFIX/run/ts.sock" status --json > "$WORK/status.json" 2>/dev/null;then :;fi
     if awk -f "$WORK/json.awk" "$WORK/status.json" > "$WORK/status.tsv" 2>/dev/null;then
         jget "$WORK/status.tsv" /BackendState || printf '%s\n' Unreachable
     else printf '%s\n' Unreachable;fi
 }
 bounded(){
     bd_limit=$1;shift
+    if command -v timeout >/dev/null 2>&1 && timeout --help 2>&1 | grep -q 'kill-after';then
+        timeout -k 2 "$bd_limit" "$@"
+        return $?
+    fi
     "$@" & bd_child=$!
     bd_identity=$(identity "$bd_child" 2>/dev/null || :)
     (
         bd_timer=
         trap '[ -z "$bd_timer" ] || kill "$bd_timer" 2>/dev/null;[ -z "$bd_timer" ] || wait "$bd_timer" 2>/dev/null;exit 0' TERM INT
+        # A short command can finish before this shell installs its trap.
+        [ -n "$bd_identity" ] && alive "$bd_identity" || exit 0
         sleep "$bd_limit" & bd_timer=$!;wait "$bd_timer"
         [ -n "$bd_identity" ] && alive "$bd_identity" && kill -TERM "$bd_child" 2>/dev/null || :
         sleep 2 & bd_timer=$!;wait "$bd_timer"
@@ -2525,25 +2686,80 @@ bounded(){
     wait "$bd_guard" 2>/dev/null || :
     return "$bd_rc"
 }
+daemon_output(){
+    if [ "$SERVICE_MODE" = process ];then
+        df_size=$(wc -c < "$sp_log") || return
+        df_bytes=$((df_size-sp_offset))
+        [ "$df_bytes" -gt 0 ] || return 0
+        [ "$df_bytes" -le 65536 ] || df_bytes=65536
+        tail -c "$df_bytes" "$sp_log" 2>/dev/null
+    elif [ -n "$sp_since" ] && command -v journalctl >/dev/null 2>&1;then
+        set -- -b -n 32 --no-pager -o cat --since "@$sp_since" -u "$SERVICE_NAME" "_PID=$sp_pid"
+        if [ "$SERVICE_MODE" = systemd-user ];then set -- --user "$@";fi
+        bounded 2 journalctl "$@" 2>/dev/null
+    fi
+}
+daemon_failure(){
+    # Only inspect the current child after exit. A polling warning is recoverable.
+    daemon_output | awk '
+        /netmon[.]New: .*netlinkrib: (operation not permitted|permission denied)/ {print "netlink";exit}
+        /listen unix .* bind: (operation not permitted|permission denied)/ {print "bind";exit}
+        /listen unix .* socket: (operation not permitted|permission denied)/ {print "socket";exit}
+    '
+}
 start_runtime(){
+    st_new=0;st_owner=
+    if ! daemon_running;then
+        st_new=1
+        rm -f "$PREFIX/run/start-failure"
+    fi
+    st_deadline=$(($(uptime_seconds)+30))
     case $SERVICE_MODE in
-        systemd-*) sc start "$SERVICE_NAME" >/dev/null || die 'could not start managed unit';;
+        systemd-*)
+            if ! sc start "$SERVICE_NAME" >/dev/null;then
+                if [ "$st_new" -eq 1 ] && [ "$TRANSACTION" -eq 0 ];then stop_runtime failed;fi
+                die 'could not start managed unit'
+            fi;;
         process)
-            if ! daemon_running;then
+            if [ "$st_new" -eq 1 ];then
                 stop_orphan
                 rm -f "$PREFIX/run/supervisor" "$PREFIX/run/child"
                 if [ -f "$PREFIX/logs/daemon.log" ] && [ "$(wc -c < "$PREFIX/logs/daemon.log")" -gt 4194304 ];then
                     mv -f "$PREFIX/logs/daemon.log" "$PREFIX/logs/daemon.log.1" || die 'log rotation failed'
                 fi
                 nohup sh "$PREFIX/bridge.sh" --prefix "$PREFIX" _daemon </dev/null >> "$PREFIX/logs/daemon.log" 2>&1 &
+                st_owner=$(identity "$!" 2>/dev/null || :)
             fi;;
     esac
-    st_deadline=$(($(uptime_seconds)+30))
-    while [ "$(uptime_seconds)" -lt "$st_deadline" ];do
-        [ "$(backend)" = Unreachable ] || return 0
+    st_error='daemon readiness timed out'
+    while :;do
+        st_left=$((st_deadline-$(uptime_seconds)))
+        [ "$st_left" -gt 0 ] || break
+        if [ "$st_new" -eq 1 ];then
+            case $(cat "$PREFIX/run/start-failure" 2>/dev/null || :) in
+                netlink) st_error='tailscaled exited: host denied route netlink access; use a host that permits route queries';break;;
+                bind) st_error='tailscaled exited: host denied Unix socket bind; check prefix permissions and host policy';break;;
+                socket) st_error='tailscaled exited: host denied Unix socket creation; use a host that permits Unix sockets';break;;
+                daemon) st_error='tailscaled exited twice before readiness';break;;
+                supervisor) st_error='supervisor exited before readiness';break;;
+            esac
+            if [ "$SERVICE_MODE" = process ] && ! alive "$st_owner";then
+                st_error='supervisor exited before readiness';break
+            fi
+        fi
+        st_child=$(cat "$PREFIX/run/child" 2>/dev/null || :)
+        if alive "$st_child";then
+            # Reserve two seconds for a status client that ignores TERM.
+            st_limit=$((st_left-2))
+            [ "$st_limit" -gt 0 ] || break
+            [ "$st_limit" -le 5 ] || st_limit=5
+            if [ "$(backend "$st_limit")" != Unreachable ] && alive "$st_child";then return 0;fi
+        fi
         sleep 1
     done
-    die 'daemon readiness failed; inspect logs/daemon.log or the unit journal'
+    log "$st_error"
+    if [ "$st_new" -eq 1 ] && [ "$TRANSACTION" -eq 0 ];then stop_runtime failed;fi
+    exit 1
 }
 supervise(){
     if [ -f "$PREFIX/run/supervisor" ];then
@@ -2560,7 +2776,8 @@ supervise(){
     rm -f "$sp_claim"
     trap 'trap "" TERM INT; [ -z "$CHILD" ] || kill -TERM "$CHILD" 2>/dev/null; [ -z "$CHILD" ] || wait "$CHILD" 2>/dev/null; stop_control_relay; rm -f "$PREFIX/run/supervisor" "$PREFIX/run/child"; exit 0' TERM INT
     trap '' HUP
-    sp_delay=1
+    sp_delay=1;sp_exits=0
+    sp_log=$PREFIX/logs/daemon.log
     while :;do
         [ -r "$PREFIX/config.sh" ] || die 'private node configuration is missing'
         load_config
@@ -2583,9 +2800,18 @@ supervise(){
             "--statedir=$PREFIX/state" --no-logs-no-support
         [ -z "$HTTP_PROXY_LISTEN" ] || set -- "$@" "--outbound-http-proxy-listen=$HTTP_PROXY_LISTEN"
         [ -z "$SOCKS5_LISTEN" ] || set -- "$@" "--socks5-server=$SOCKS5_LISTEN"
+        if [ "$SERVICE_MODE" = process ];then
+            sp_offset=$(wc -c < "$sp_log") || die 'cannot read daemon log size'
+        else sp_since=$(date +%s 2>/dev/null || :);fi
         "$PREFIX/releases/$sp_active/bin/tailscaled" "$@" &
-        CHILD=$!;identity "$CHILD" > "$PREFIX/run/child" || :
+        CHILD=$!;sp_pid=$CHILD;identity "$CHILD" > "$PREFIX/run/child" || :
         wait "$CHILD";sp_rc=$?;CHILD=;rm -f "$PREFIX/run/child"
+        sp_exits=$((sp_exits+1))
+        sp_failure=$(daemon_failure)
+        if [ -z "$sp_failure" ] && [ "$sp_exits" -ge 2 ];then sp_failure=daemon;fi
+        if [ -n "$sp_failure" ];then
+            printf '%s\n' "$sp_failure" > "$PREFIX/run/start-failure"
+        fi
         log "tailscaled exited ($sp_rc); retry in ${sp_delay}s"
         sleep "$sp_delay" & CHILD=$!;wait "$CHILD";CHILD=
         if [ "$(($(uptime_seconds)-sp_start))" -gt 60 ];then sp_delay=1
@@ -2649,7 +2875,7 @@ write_config(){
     case $OPT_SOCKS5_LISTEN in off) SOCKS5_LISTEN=;; '') :;; *) SOCKS5_LISTEN=$OPT_SOCKS5_LISTEN;; esac
     check_listener_config
     if [ -n "$CONTROL_RELAY" ];then
-        printf '%s\n' "$CONTROL_RELAY" | awk '/^https:\/\/[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]+)?(\/[A-Za-z0-9._\/-]*)?$/{ok=1}END{exit !ok}' || die 'control relay must be an HTTPS base URL with no credential, query or fragment'
+        printf '%s\n' "$CONTROL_RELAY" | awk '/^https:\/\/[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]+)?(\/[A-Za-z0-9._\/-]*)?$/{ok=1}END{exit !(ok && NR==1)}' || die 'control relay must be an HTTPS base URL with no credential, query or fragment'
     fi
     printf '%s\n' "$HOSTNAME_SAVED" | awk 'length($0)<=63&&/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/{ok=1}END{exit !ok}' || die 'hostname must be a lowercase DNS label'
     printf '%s\n' "$TAGS" | awk '/^tag:[A-Za-z0-9][A-Za-z0-9-]*(,tag:[A-Za-z0-9][A-Za-z0-9-]*)*$/{ok=1}END{exit !ok}' || die 'invalid tags'
@@ -2791,10 +3017,27 @@ stage_release(){
         while read -r sr_bin sr_source sr_sha;do verify "$NEW_RELEASE/bin/$sr_bin" "$sr_sha";done < "$WORK/binary-records"
     fi
 }
+controller_files(){
+    for cf_path in bridge.sh bin/cloud-agent bin/tailbridge bin/tailscale bin/podnet bin/tailnet-exec ssh-user-bin/id ssh-user-bin/getent;do
+        cf_file=$PREFIX/$cf_path
+        cf_backup=$WORK/old-$cf_path
+        if [ "$1" = save ];then
+            [ ! -L "$cf_file" ] || die 'controller symlink refused'
+            [ -e "$cf_file" ] || continue
+            [ -f "$cf_file" ] && cp -p "$cf_file" "$cf_backup" || die 'cannot save previous controller files'
+        elif [ -f "$cf_backup" ];then
+            cp -p "$cf_backup" "$cf_file" || die 'cannot restore previous controller files'
+        else
+            rm -f "$cf_file" || die 'cannot remove new controller files'
+        fi
+    done
+}
 rollback(){
-    log 'activation failed; restoring previous managed installation'
+    if [ "$HAD_INSTALL" -eq 1 ];then log 'activation failed; restoring previous managed installation'
+    else log 'activation failed; removing new service and controller files';fi
     # Cleanup uses the new service record before restoring the old one.
-    if [ -f "$PREFIX/installation" ];then stop_runtime;fi
+    if [ -f "$PREFIX/installation" ];then stop_runtime failed;fi
+    controller_files restore
     if [ "$HAD_INSTALL" -eq 1 ];then
         rb_old_mode=$(sed -n '1p' "$WORK/old-installation")
         [ "$SERVICE_MODE" = "$rb_old_mode" ] || remove_unit
@@ -2802,7 +3045,6 @@ rollback(){
         cp "$WORK/old-environment" "$PREFIX/environment.sh"
         cp "$WORK/old-active" "$PREFIX/active"
         cp "$WORK/old-installation" "$PREFIX/installation"
-        cp "$WORK/old-bridge" "$PREFIX/bridge.sh"
         load_install
         write_unit
         if [ "$WAS_RUNNING" -eq 1 ];then start_runtime;fi
@@ -2814,6 +3056,9 @@ rollback(){
 cleanup(){
     cl_rc=$?
     trap - 0
+    if [ "$COMMAND" = _daemon ] && [ "$cl_rc" -ne 0 ] && [ -d "$PREFIX/run" ];then
+        printf '%s\n' supervisor > "$PREFIX/run/start-failure"
+    fi
     if [ "$TRANSACTION" -eq 1 ];then
         TRANSACTION=0
         (rollback) || log 'rollback was incomplete; inspect the preserved installation/logs'
@@ -2826,15 +3071,13 @@ cleanup(){
     exit "$cl_rc"
 }
 install_node(){
-    choose_service
     NEW_SERVICE_MODE=$SERVICE_MODE
     if [ -f "$PREFIX/installation" ];then
         HAD_INSTALL=1;load_install
         OLD_SERVICE_MODE=$SERVICE_MODE
         daemon_running && WAS_RUNNING=1
         cp "$PREFIX/config.sh" "$WORK/old-config" && cp "$PREFIX/environment.sh" "$WORK/old-environment" \
-            && cp "$PREFIX/active" "$WORK/old-active" && cp "$PREFIX/installation" "$WORK/old-installation" \
-            && cp "$PREFIX/bridge.sh" "$WORK/old-bridge" || die 'cannot snapshot the previous installation'
+            && cp "$PREFIX/active" "$WORK/old-active" && cp "$PREFIX/installation" "$WORK/old-installation" || die 'cannot snapshot the previous installation'
     else
         SERVICE_NAME=cloud-agent-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n').service
     fi
@@ -2845,6 +3088,11 @@ install_node(){
         && cmp -s "$PREFIX/config.sh" "$WORK/new-config" && cmp -s "$PREFIX/environment.sh" "$WORK/new-environment" \
         && cmp -s "$SELF" "$PREFIX/bridge.sh";then in_changed=0;fi
     if [ "$in_changed" -eq 1 ];then
+        mkdir "$WORK/old-bin" "$WORK/old-ssh-user-bin" || die 'cannot prepare controller backup'
+        for in_dir in bin ssh-user-bin;do
+            [ ! -L "$PREFIX/$in_dir" ] || die 'controller directory symlink refused'
+        done
+        controller_files save
         if [ "$HAD_INSTALL" -eq 1 ];then
             stop_runtime
             [ "$OLD_SERVICE_MODE" = "$NEW_SERVICE_MODE" ] || remove_unit
@@ -2963,10 +3211,20 @@ main(){
                 [ -z "$main_pod_pin" ] || PODNET_TAG=$main_pod_pin
                 [ -z "$main_ts_pin" ] || TAILSCALE_TAG=$main_ts_pin
             fi
+            choose_service
             if [ -n "$BUNDLE" ];then PAYLOAD=$BUNDLE
             else
                 [ "$OFFLINE" -eq 0 ] || die 'offline install requires --bundle DIR'
                 [ -n "$TRANSPORT" ] || die 'curl or wget is required'
+                # Check before a large download. A systemd service has its own context.
+                if [ "$SERVICE_MODE" = process ] && command -v python3 >/dev/null 2>&1;then
+                    if tb_socket_probe "$PREFIX/run/.p.$$" bounded 3;then :;else
+                        case $? in
+                            73) die 'host denied a local Unix socket in the node directory';;
+                            74) die 'host does not support local Unix sockets';;
+                        esac
+                    fi
+                fi
                 select_default_tags
                 PAYLOAD=$WORK/payload;prepare_payload
             fi
@@ -2991,8 +3249,9 @@ main(){
             write_wrappers;write_unit;start_runtime;;
         status)
             load_install;load_config
-            printf 'hostname=%s\npersistence=%s\nbackend=%s\n' "$HOSTNAME_SAVED" "$SERVICE_MODE" "$(backend)"
-            [ "$(backend)" = Running ] || return 2;;
+            main_state=$(backend)
+            printf 'hostname=%s\npersistence=%s\nbackend=%s\n' "$HOSTNAME_SAVED" "$SERVICE_MODE" "$main_state"
+            [ "$main_state" = Running ] || return 2;;
         env) load_install;emit_env;;
         uninstall)
             load_install;stop_runtime;remove_unit

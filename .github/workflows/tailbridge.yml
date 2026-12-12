@@ -20,7 +20,7 @@ jobs:
       - name: Check tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y busybox shellcheck
+          sudo apt-get install -y busybox shellcheck openssh-server libseccomp2
       - name: Check the standalone source
         run: |
           test "$(id -u)" -ne 0
@@ -32,6 +32,8 @@ jobs:
           shellcheck --severity=warning --shell=sh scripts/tailbridge tools/tailbridge/build.sh tests/tailbridge/*.sh
       - name: Run isolated checks
         run: sh tests/tailbridge/test.sh
+      - name: Check real SSH with and without Unix sockets
+        run: python3 -B tests/tailbridge/platform_ssh.py
       - name: Check source stability
         run: |
           sh tools/tailbridge/build.sh --check

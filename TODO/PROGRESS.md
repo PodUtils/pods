@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 10 entries: 5 open, 1 partial, 0 blocked, 4 done.
+`TODO/INDEX.md` holds 11 entries: 5 open, 1 partial, 0 blocked, 5 done.
 
 This page has the counts, the state, the work order and the questions for
 the owner. `docs/HANDOFF.md` has the pins and upstream crate notes. Write
@@ -10,14 +10,14 @@ the current state only; git keeps the history.
 
 - Independent tailbridge beta QA is active against an immutable baseline
   (T-010). The owner selected GitHub issues for coordination.
-
+- Native startup and platform SSH pass the restricted-host tests (T-011).
 - The Rust workspace, static build checks, shared host-class labs and
   release tooling pass CI and dry-run verification (T-001).
 - Vendor archive and private-input boundaries are fixed (T-009).
 - The standalone bridge, host commands, skill and embedded manuals pass
   isolated, constrained-host and blind checks (T-008).
 - The installer design and proposed lock schema exist (T-002).
-- Open GitHub issues `#1` through `#5` are mapped in `TODO/issues.md` and
+- GitHub issues `#1` through `#6` are mapped in `TODO/issues.md` and
   `TODO/github.txt`.
 - Runtime crate dependencies use `PodUtils/podcrates` `v0.93.0`.
 - `.github/workflows/issue-sync.yml` and `scripts/session-start.sh` are

@@ -19,7 +19,29 @@ tb_host_peer_keys() {
         $1~/^\/Peer\/[^/]+\/sshHostKeys\/[0-9]+$/ {split($1,a,"/");keys[a[3]]=keys[a[3]] $3 "\n"}
         END {for(p in peer)printf "%s", keys[p]}' "$WORK/status.tsv"
 }
-# Probe only local sockets. Never retry a remote command.
+# A failed probe never repeats a remote command.
+tb_socket_probe() {
+    tb_sp_path=$1; shift
+    "$@" python3 -I -S -c '
+import errno, os, socket, sys
+path = sys.argv[1]
+try:
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(path)
+        try:
+            listener.listen(1)
+            with socket.socket(socket.AF_UNIX) as client:
+                client.connect(path)
+        finally:
+            os.unlink(path)
+except OSError as exc:
+    if exc.errno in (errno.EACCES, errno.EPERM):
+        sys.exit(73)
+    if exc.errno in (errno.EAFNOSUPPORT, errno.EPROTONOSUPPORT):
+        sys.exit(74)
+    sys.exit(1)
+' "$tb_sp_path" </dev/null >/dev/null 2>&1
+}
 tb_host_mux() {
     [ "$TBH_MUX" = 1 ] || return 1
     # %C separates users and ports. A fresh name isolates each setup and its pins.
@@ -28,17 +50,7 @@ tb_host_mux() {
     # OpenSSH also appends a dot and twelve random characters while binding.
     [ "${#tb_hm_socket}" -le 90 ] || return 1
     if command -v python3 >/dev/null 2>&1; then
-        python3 -I -S -c '
-import os, socket, sys
-name = sys.argv[1]
-with socket.socket(socket.AF_UNIX) as listener, socket.socket(socket.AF_UNIX) as client:
-    listener.bind(name)
-    try:
-        listener.listen(1)
-        client.connect(name)
-    finally:
-        os.unlink(name)
-' "$tb_hm_socket" </dev/null >/dev/null 2>&1 || return 1
+        tb_socket_probe "$tb_hm_socket" || return 1
     else
         # On minimal hosts, check for the expected error from a missing socket.
         LC_ALL=C "$TBH_SSH" -O check -S "$tb_hm_socket" -F /dev/null host </dev/null >/dev/null 2>"$WORK/mux.err" || :

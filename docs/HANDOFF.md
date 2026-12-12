@@ -11,8 +11,9 @@
   after its endpoint is explicitly selected.
 - Tailbridge is a self-contained script. Its skill, manual, platform
   guide, feature map and upstream contract are embedded.
-- Open GitHub issues #1 through #5 are mapped in TODO/issues.md and
-  TODO/github.txt.
+- GitHub issues #1 through #6 and PR #7 are mapped in TODO/issues.md
+  and TODO/github.txt. T-011 covers startup and platform SSH. The real
+  loopback and native daemon tests are in docs/tailbridge-validation.md.
 - No pods release is published. Release and publish workflows have
   separate dry-run paths. Crates.io publication is disabled.
 

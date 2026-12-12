@@ -423,6 +423,8 @@ t_control_relay(){
     grep -q "CONTROL_RELAY=''" "$prefix/config.sh"
     "$prefix/bin/cloud-agent" stop
     must_fail sh "$SCRIPT" --bundle "$T/bundle" --offline --prefix "$T/invalid-relay" --control-relay 'https://relay.invalid/"bad' --no-login
+    must_fail sh "$SCRIPT" --bundle "$T/bundle" --offline --prefix "$T/invalid-relay" --control-relay 'https://relay.invalid/
+extra' --no-login
 }
 
 check help t_help

@@ -22,6 +22,7 @@ tb_host_bounded() {
     (
         tb_hb_timer=
         trap '[ -z "$tb_hb_timer" ] || kill "$tb_hb_timer" 2>/dev/null; [ -z "$tb_hb_timer" ] || wait "$tb_hb_timer" 2>/dev/null; exit 0' TERM INT
+        [ -n "$tb_hb_ticks" ] && [ "$(tb_host_stock_identity "$tb_hb_child" 2>/dev/null)" = "$tb_hb_ticks" ] || exit 0
         sleep "$tb_hb_limit" & tb_hb_timer=$!; wait "$tb_hb_timer"
         [ -n "$tb_hb_ticks" ] && [ "$(tb_host_stock_identity "$tb_hb_child" 2>/dev/null)" = "$tb_hb_ticks" ] && kill -TERM "$tb_hb_child" 2>/dev/null || :
         sleep 2 & tb_hb_timer=$!; wait "$tb_hb_timer"
@@ -93,7 +94,7 @@ Commands:
   mount          Mount the selected host path read-only with sshfs.
   unmount        Unmount only the configured mount point.
   env            Print exports for the selected private host profile.
-  http-connect PROXY HOST PORT   Open an authorized HTTP CONNECT tunnel.
+  http-connect PROXY HOST PORT   Open an HTTP CONNECT tunnel.
   keys COMMAND   Manage tagged enrollment keys. Use keys --help.
 Setup options:
   --target HOST --user USER      Required host and account.
@@ -108,7 +109,7 @@ Setup options:
   --key-file FILE                Private SSH user key for key mode.
   --host-key-file FILE           Trusted public SSH host key.
   --trust-on-first-use           Explicit first-use pin for Tailscale SSH.
-  --connect-proxy HOST:PORT      Authorized platform CONNECT proxy.
+  --connect-proxy HOST:PORT      HTTP CONNECT proxy for platform SSH.
   --auth-key-file FILE           Enroll the private node without browser login.
   --tag TAG                      Enrollment tag, default tag:cloud-agents.
   --mount-path PATH --mount-dir DIR   Optional read-only host files.

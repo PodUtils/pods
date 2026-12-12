@@ -55,7 +55,7 @@ write_config(){
     case $OPT_SOCKS5_LISTEN in off) SOCKS5_LISTEN=;; '') :;; *) SOCKS5_LISTEN=$OPT_SOCKS5_LISTEN;; esac
     check_listener_config
     if [ -n "$CONTROL_RELAY" ];then
-        printf '%s\n' "$CONTROL_RELAY" | awk '/^https:\/\/[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]+)?(\/[A-Za-z0-9._\/-]*)?$/{ok=1}END{exit !ok}' || die 'control relay must be an HTTPS base URL with no credential, query or fragment'
+        printf '%s\n' "$CONTROL_RELAY" | awk '/^https:\/\/[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]+)?(\/[A-Za-z0-9._\/-]*)?$/{ok=1}END{exit !(ok && NR==1)}' || die 'control relay must be an HTTPS base URL with no credential, query or fragment'
     fi
     printf '%s\n' "$HOSTNAME_SAVED" | awk 'length($0)<=63&&/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/{ok=1}END{exit !ok}' || die 'hostname must be a lowercase DNS label'
     printf '%s\n' "$TAGS" | awk '/^tag:[A-Za-z0-9][A-Za-z0-9-]*(,tag:[A-Za-z0-9][A-Za-z0-9-]*)*$/{ok=1}END{exit !ok}' || die 'invalid tags'
@@ -251,7 +251,6 @@ cleanup(){
     exit "$cl_rc"
 }
 install_node(){
-    choose_service
     NEW_SERVICE_MODE=$SERVICE_MODE
     if [ -f "$PREFIX/installation" ];then
         HAD_INSTALL=1;load_install

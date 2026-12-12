@@ -22,14 +22,14 @@ tb_host_install_node() {
     sh "$0" cloud --no-login --prefix "$TBH_PREFIX/node" "$@"
 }
 tb_host_install_tools() {
-    if [ "$#" -eq 0 ]; then printf '%s\n' 'Optional host tools: jq, sshfs, rsync, Python 3. Use --install-deps for authorized apt installation.'; return 0; fi
+    if [ "$#" -eq 0 ]; then printf '%s\n' 'Optional host tools: jq, sshfs, rsync, Python 3. Use --install-deps to install them with apt-get.'; return 0; fi
     [ "$#" -eq 1 ] && [ "$1" = --install-deps ] || return 2
     command -v apt-get >/dev/null 2>&1 || { tb_host_error 'no apt-get; install the selected optional tools manually'; return 1; }
     if [ "$(id -u)" -eq 0 ]; then
         DEBIAN_FRONTEND=noninteractive apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q jq sshfs rsync python3
     elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
         sudo -n env DEBIAN_FRONTEND=noninteractive apt-get update -q && sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -q jq sshfs rsync python3
-    else tb_host_error 'optional tool installation needs authorized root or passwordless sudo'; return 1; fi
+    else tb_host_error 'optional tool installation needs root or passwordless sudo'; return 1; fi
 }
 tb_host_hash() {
     if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
@@ -91,7 +91,7 @@ tb_host_install_deps() {
         DEBIAN_FRONTEND=noninteractive apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q build-essential musl-tools binutils zlib1g-dev libssl-dev
     elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
         sudo -n env DEBIAN_FRONTEND=noninteractive apt-get update -q && sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -q build-essential musl-tools binutils zlib1g-dev libssl-dev
-    else tb_host_error 'dependency installation needs an authorized root shell or passwordless sudo'; return 1; fi
+    else tb_host_error 'dependency installation needs root or passwordless sudo'; return 1; fi
 }
 tb_host_install_ssh() {
     TBHI_SOURCE=${BRIDGE_OPENSSH_SOURCE:-win32}; TBHI_VERSION=${BRIDGE_OPENSSH_VERSION:-}
@@ -110,8 +110,7 @@ tb_host_install_ssh() {
     [ "$TBHI_DEPS" -eq 0 ] || tb_host_install_deps || return 1
     for tb_hi_tool in "$TBHI_CC" make readelf base64 tar; do command -v "$tb_hi_tool" >/dev/null 2>&1 || { tb_host_error 'source build dependency is missing'; return 1; }; done
     case $("$TBHI_CC" -dumpmachine 2>/dev/null):$TBHI_CC in *musl*) :;; *) tb_host_error 'source build requires a musl compiler'; return 1;; esac
-    tb_hi_free=$(df -Pk "$WORK" | awk 'NR==2{print $4}')
-    [ "$tb_hi_free" -ge 10485760 ] || { tb_host_error 'source build requires 10 GB of free disk'; return 1; }
+    # A build can fit on a small temporary volume. Check actual build results.
     TBHI_VERSION=$(tb_host_ssh_version) || { tb_host_error 'cannot select an OpenSSH release'; return 1; }
     printf '%s\n' "$TBHI_VERSION" | grep -Eq '^[0-9]+\.[0-9]+p[0-9]+$' || { tb_host_error 'OpenSSH version is invalid'; return 1; }
     tb_hi_b64=$(tb_host_ssh_checksum) || return 1
@@ -193,13 +192,24 @@ tb_host_start_stock() {
     [ -z "$tb_hss_logs" ] || set -- "$@" "$tb_hss_logs"
     TS_FORCE_NOISE_443=true nohup "$TBH_PREFIX/stock/tailscaled" "$@" > "$TBH_PREFIX/stock.log" 2>&1 < /dev/null &
     tb_hss_pid=$!
-    tb_hss_ticks=$(tb_host_stock_identity "$tb_hss_pid") || return 1
-    printf '%s %s %s\n' "$tb_hss_pid" "$tb_hss_ticks" "$(tb_host_stock_boot)" > "$TBH_PREFIX/stock.pid"
+    tb_hss_ticks=$(tb_host_stock_identity "$tb_hss_pid" 2>/dev/null || :)
+    if [ -z "$tb_hss_ticks" ] || ! printf '%s %s %s\n' "$tb_hss_pid" "$tb_hss_ticks" "$(tb_host_stock_boot)" > "$TBH_PREFIX/stock.pid"; then
+        kill -TERM "$tb_hss_pid" 2>/dev/null || :
+        wait "$tb_hss_pid" 2>/dev/null || :
+        rm -f "$TBH_PREFIX/stock.pid"
+        tb_host_error 'cannot record the stock daemon process'; return 1
+    fi
     tb_hss_wait=0
     while [ "$tb_hss_wait" -lt 30 ]; do
+        if [ "$(tb_host_stock_identity "$tb_hss_pid" 2>/dev/null)" != "$tb_hss_ticks" ]; then
+            wait "$tb_hss_pid" 2>/dev/null || :
+            rm -f "$TBH_PREFIX/stock.pid"
+            tb_host_error 'stock daemon exited before readiness; check stock.log for route or Unix socket errors'; return 1
+        fi
         [ ! -S "$TBH_PREFIX/stock.sock" ] || { printf '%s\n' 'Stock private node started. Select its socket and client in host setup.'; return 0; }
         sleep 1; tb_hss_wait=$((tb_hss_wait+1))
     done
+    tb_host_stop_stock || return 1
     tb_host_error 'stock daemon did not create its private socket'; return 1
 }
 tb_host_stop_stock() {

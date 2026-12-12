@@ -18,14 +18,35 @@ host profiles, optional tools, key lifecycle, and binary HTTP CONNECT.
 It uses fake HTTP/API/service commands and a loopback CONNECT fixture.
 These checks do not establish live enrollment or provider support.
 
-The cloud suite passes 51 checks, including the original installer checks,
+The cloud suite passes 62 checks, including the original installer checks,
 reviewed pins, latest selection, fresh checksums, offline bundles,
 signature failure, portable hashing, activation rollback, bounded clients,
 saved loopback proxy listeners, and explicit socket wrappers. The merged
-host suite passes 77 checks, 3 binary CONNECT cases, 2 streaming/cleanup
+host suite passes 99 checks, 3 binary CONNECT cases, 2 streaming/cleanup
 cases and 10 GNU/BusyBox archive cases. Portable and generation checks
-pass. [Tailbridge CI](https://github.com/PodUtils/pods/actions/runs/48821630244)
-passes on Linux and Windows Git Bash.
+pass on Linux. The portable checks also pass in Windows Git Bash.
+
+## Restricted Linux checks
+
+Run the checks as an ordinary user. See [test prerequisites](../tools/tailbridge/README.md).
+Set `BUNDLE` to a verified offline bundle for the local architecture.
+
+```sh
+python3 -B tests/tailbridge/platform_ssh.py
+python3 -B tests/tailbridge/native_startup.py "$BUNDLE"
+```
+
+The first test uses a private OpenSSH server on loopback. With Unix
+sockets denied on the client, the command returns 19 and delivers the
+exact 256 KiB payload once. A wrong pin returns 255 before a write.
+With sharing active, a changed pin or user key cannot use the old master.
+
+The second test runs the pinned userspace daemon with no enrollment.
+Separate Linux filters deny route netlink and Unix socket creation.
+Each run exits 1 with the matching cause and no active controller,
+operation lock or daemon record. The unrestricted control starts and
+stops. These tests reproduce the host restrictions locally. The service
+manager tests use a fixture.
 
 ## Live Linux observations
 

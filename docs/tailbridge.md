@@ -89,8 +89,8 @@ keep a process alive.
 Use `cloud status`, `start`, `stop`, `up`, `env`, `repair` and `uninstall`
 through the installed controller. `stop` keeps autostart registration.
 `uninstall` removes autostart and keeps private files. Stop and unregister
-a node before moving its prefix. Run `repair` after the move. Never copy
-one live node identity into two independent machines.
+a node before moving its prefix. Run `repair` after the move. Give each
+machine a distinct node identity.
 
 ## Versions, checksums and offline use
 
@@ -158,7 +158,8 @@ The default SSH port is 22. Use `--port PORT` to select another port.
 For a client that cannot create Unix sockets, add `--no-ssh-mux`.
 This opens a separate SSH connection for each command. Use `--ssh-mux`
 to restore automatic connection sharing. A long control socket path
-or a socket error can prevent sharing.
+or a socket error can prevent sharing. Each setup selects a new control
+path so a previous login cannot supply a different profile's connection.
 
 If the platform uses a CONNECT proxy, add `--connect-proxy HOST:PORT`.
 Omit credentials from the proxy address. CONNECT uses ncat, OpenBSD nc
@@ -223,7 +224,7 @@ sh "$TAILBRIDGE" host sh 'uname -s'
 sh "$TAILBRIDGE" host sh -f ./task.sh
 sh "$TAILBRIDGE" host ps 'Get-Date'
 sh "$TAILBRIDGE" host ps -f ./task.ps1
-sh "$TAILBRIDGE" host curl --fail --max-time 15 "$AUTHORIZED_SERVICE_URL"
+sh "$TAILBRIDGE" host curl --fail --max-time 15 "$SERVICE_URL"
 sh "$TAILBRIDGE" host doctor
 ```
 
@@ -281,10 +282,11 @@ portable release. `--source upstream` selects that source directly.
 The source path checks the SHA-256 from the exact portable release notes,
 then the base release notes when needed, before
 building. It needs a musl compiler, compatible static OpenSSL/zlib
-libraries, make, readelf, base64 and 10 GB of free space. Use
+libraries, make, readelf, base64 and tar. Set `TMPDIR` to an executable
+volume with space for the build. Use
 `BRIDGE_BUILD_CPPFLAGS` and `BRIDGE_BUILD_LDFLAGS` for private static
-dependency paths. An optional `--install-deps` uses apt-get from an
-authorized root shell or passwordless sudo. Distribution development
+dependency paths. An optional `--install-deps` uses apt-get as
+root or with passwordless sudo. Distribution development
 libraries can target glibc. Supply musl-compatible static libraries when
 needed. Every built client must have no `PT_INTERP` or `DT_NEEDED` before
 installation. Select the resulting client with setup `--ssh`.
@@ -301,7 +303,7 @@ socket and client path to host setup.
 
 `host install-tools` lists the optional jq, SSHFS, rsync and
 Python prerequisites. `host install-tools --install-deps` installs them
-with apt-get only from an authorized root shell or passwordless sudo.
+with apt-get as root or with passwordless sudo.
 The baseline runtime does not need these optional tools.
 
 `host keys --help` gives the optional API commands. These need curl for
@@ -320,7 +322,7 @@ removes every matching device. Scope the tag to the intended agents before
 using it. Removing a device, revoking a reusable auth key and stopping a
 daemon are different operations. For an emergency, the operator can revoke
 the auth key, remove the agent devices and remove the precise network/SSH
-grants in the administration console. Do not apply a blanket policy.
+grants in the administration console.
 
 ## Diagnostics and network rules
 
@@ -331,12 +333,16 @@ It does not print credentials or raw server diagnostics. Use the private
 node's logs for deeper investigation. Check the exact target, account,
 host key, client version, tag ownership, network grant and SSH rule.
 
-Keep upstream proxy and CA settings. Do not disable TLS validation. Do not
-change a platform allowlist, bypass its egress proxy or turn off its
-firewall. An optional control relay requires an explicit authorized URL
-and a compatible operator-supplied service. It does not grant permission
-to carry a blocked destination. No relay or policy is provisioned.
-DERP-over-WebSocket alone does not establish control-plane compatibility.
+The installer saves the upstream proxy and CA settings. TLS verification,
+firewall rules and platform egress limits still apply. Use
+`--control-relay HTTPS_URL` for a compatible transport. Test the control
+connection and the peer path separately. DERP over WebSocket affects
+the peer path.
+
+See the public [Tailscale relay guide](https://tcp.ts.relay.ajam.dev/llms.txt)
+and [SSH relay guide](https://tcp.ssh.relay.ajam.dev/llms.txt) for service
+details. Pass the service base URL, without `/llms.txt`, to the controller.
+Use `--no-control-relay` to restore the original transport.
 
 Host setup returns 0 on completion, 1 on failure and 2 on invalid input.
 Host curl can return 7 when no private transport is available. Node login

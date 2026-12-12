@@ -13,3 +13,6 @@ section 4, gives the kinds and the rules.
 | #3 | coord | COORD-001: Agree pods.lock schema and shared parser (to podinit) | open | T-002, T-004 |
 | #4 | coord | COORD-002: Adopt installer validation and private-input patches (to podcrates) | open | T-009 |
 | #5 | coord | COORD-003: Run independent tailbridge beta QA (to all) | open | T-010 |
+| #6 | report | Tailbridge on the Dot cloud host stops before device approval when netlink and Unix sockets are denied | closed | T-011 |
+
+The numbers listed here, #7, are pull requests.

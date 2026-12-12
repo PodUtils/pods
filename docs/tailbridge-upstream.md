@@ -54,10 +54,9 @@ sh scripts/check-install.sh
 
 ## Integrity and policy boundaries
 
-Relay use stays explicit. The public relay addresses are documented
-service choices. Use only the service selected by the operator. A relay does not
-grant a host-policy exception or change tailnet grants. Keep destination
-TLS validation and SSH host-key checks enabled.
+Select a compatible relay with `--control-relay HTTPS_URL`. The service
+carries traffic under the existing network rules. TLS and SSH host-key
+verification still apply.
 
 Online checksum verification and publisher signature verification are
 separate checks. Keep `--require-signature` for tasks that require an

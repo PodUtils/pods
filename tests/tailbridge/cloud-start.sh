@@ -82,6 +82,36 @@ t_boot_hang(){
     boot_failure boot_install
     grep -q 'readiness timed out' "$T/boot-error"
 }
+t_boot_probe(){
+    mkdir "$T/probe"
+    cat > "$T/probe/python3" <<'PROBE'
+#!/bin/sh
+exit 73
+PROBE
+    chmod 700 "$T/probe/python3"
+    PATH=$T/probe:$PATH
+    prefix=$T/early
+    before=$(count_requests)
+    boot_failure sh "$SCRIPT" --prefix "$prefix" --persistence none --no-login
+    grep -q 'denied a local Unix socket' "$T/boot-error"
+    [ "$before" = "$(count_requests)" ]
+    [ ! -e "$prefix/installation" ]
+}
+t_fast_guard(){
+    sed '/^main$/d' "$SCRIPT" > "$T/controller-functions.sh"
+    set --
+    . "$T/controller-functions.sh"
+    # shellcheck disable=SC2123 # Exercise the portable timer without timeout.
+    PATH=$T/posix
+    fast_start=$(uptime_seconds)
+    for _fast_n in 1 2 3 4 5;do bounded 10 sh -c 'exit 0';done
+    [ "$(($(uptime_seconds)-fast_start))" -lt 5 ]
+    fast_rc=0
+    bounded 1 sleep 15 || fast_rc=$?
+    [ "$fast_rc" -ne 0 ]
+}
+check early-socket-denial-before-download t_boot_probe
+check minimal-timeout-cleanup t_fast_guard
 check fatal-route-netlink-denial t_boot_failure deny 'route netlink'
 check unix-socket-creation-denial t_boot_failure create 'Unix socket creation'
 check polling-warning-with-other-failure t_boot_failure exit 'exited twice'

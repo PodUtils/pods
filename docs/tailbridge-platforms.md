@@ -29,7 +29,7 @@ sh "$TAILBRIDGE" host sh 'uname -s'
 The last command checks a POSIX server. For a Windows server with a
 PowerShell default shell, use `host ps 'Get-Date'`. This setup starts
 no local daemon and needs no SSH control socket. It cannot add a route
-to an unreachable server. Keep the provider's network policy in effect.
+to an unreachable server.
 
 ## Linux node requirements
 
@@ -42,7 +42,7 @@ only the daemon's uid. PTY restrictions and SSH policy still apply.
 Select the exact prefix on a durable provider volume when identity must
 survive machine replacement. A detached process cannot survive a provider
 that destroys its VM. Use a documented daemon terminal or startup hook.
-Do not assume systemd is usable because a binary named systemctl exists.
+The installer checks the systemd manager before it selects a unit.
 
 ## Provider interfaces
 
@@ -53,15 +53,15 @@ provider's secret store. A script cannot read a proxy-only secret.
 | Platform | Installation | Session start and limits |
 | --- | --- | --- |
 | Claude Code cloud | Supported setup hook | Use the session start hook. `CLAUDE_ENV_FILE` can carry nonsecret profile exports. Check the cloud egress policy. |
-| Codex cloud | Environment install script | Use the start skill. A platform-managed Tailscale VPN and an authorized CONNECT path can require `--transport platform`. This mode uses the provider VPN directly. |
+| Codex cloud | Environment install script | Use the start skill. A platform-managed Tailscale VPN and a CONNECT path can require `--transport platform`. This mode uses the provider VPN directly. |
 | Codex legacy environment | Setup script or cached image | A maintenance/start script can run on resume. Setup exports and setup-only secrets need not survive into the agent phase. |
 | Cursor cloud agent | `.cursor/environment.json` install/build interface | Use `start` or the documented background terminal. A disk snapshot keeps files, not processes or exports. |
-| Copilot on Actions | `.github/workflows/copilot-setup-steps.yml` | Setup steps and the agent firewall can have different boundaries. Use only destinations allowed for the agent. A setup process does not grant a policy exception. |
+| Copilot on Actions | `.github/workflows/copilot-setup-steps.yml` | Check the route from the agent. Its firewall can differ from the setup environment. |
 | Copilot cloud sandbox | The selected sandbox's supported setup interface | Actions setup files can be inapplicable. Check which environment the session actually uses. |
 | Codespaces or dev container | `postCreateCommand` or a supported feature | Use `postStartCommand` on each start. Native Tailscale features can need TUN/capabilities; this private userspace mode does not. |
 | GitHub Actions | Workflow setup step or reviewed Tailscale action | Keep the node within the job. Use action cleanup or stop/logout explicitly. Use OIDC or an ephemeral scoped key when supported. |
 | Antigravity remote agent | `.agents/environment.json` or project setup | Use supported terminals or daemon tasks. A fresh shell must reload the private host profile. Do not assume exports survive. |
-| Jules or another service | Provider-supported export/setup interface only | Confirm that new sessions are supported. Do not infer support from an old setup recipe. |
+| Jules or another service | Provider setup or export interface | Check that the setup runs in a new session. |
 | Other Linux VM/container | Explicit setup command | Run the installed controller at each supported start. Check uid, private storage, egress and process lifetime. |
 
 Use `host setup` in a start hook to load client settings or enroll a private node.
@@ -72,15 +72,14 @@ failure and returns 0. Ordinary setup returns its true failure status.
 
 No platform row asserts live validation in that provider. In particular,
 CONNECT reachability, tailnet-address routing, MagicDNS, inbound access,
-UDP and Tailscale SSH differ between platform VPNs. Use an approved
+UDP and Tailscale SSH differ between platform VPNs. Use a
 literal address when the platform documents that requirement. A successful
 HTTPS GET does not prove Tailscale control/Noise or SSH compatibility.
 
 ## Windows host
 
-Use native Windows Tailscale and OpenSSH Server. Use a dedicated account
-with the permissions needed by the remote task. Keep administrator
-membership only when the task requires it. Install and configure these services on Windows.
+Install OpenSSH Server on Windows. Add native Tailscale for a tailnet
+route. Select a Windows account with the permissions for the task.
 
 Check `sshd` service status and the selected OpenSSH distribution. Windows
 inbox OpenSSH and Win32-OpenSSH can have different algorithms. A client
@@ -93,7 +92,7 @@ directory. Copy only its public line to the trusted host-key file. Keep
 the agent's private user key in a private secret file. Add its public key
 to the intended account's authorized keys. Windows administrator accounts
 can use the separate administrators authorized-keys file. Apply the
-documented Windows ACLs. Do not give an agent the host's private host key.
+documented Windows ACLs. Keep the private host key on the server.
 
 For `host ps`, configure a supported PowerShell default shell for OpenSSH.
 Check the shell with `host ps 'Get-Date'`. `host ps` assumes PowerShell command
@@ -118,8 +117,7 @@ A sealed Linux host can use the rootless cloud node as the endpoint.
 Use `tailscale ssh`, `tailscale nc` or a supported podnet forward when
 containment or FUSE is unavailable. Lack of a passwd entry, denied PTY
 calls, a `noexec` mount and an unavailable systemd manager are distinct
-faults. Check each fault directly. Do not change a sandbox policy to make
-a test pass.
+faults. Check each fault directly.
 
 ## Local clients
 
@@ -141,4 +139,3 @@ See the
 [dev-container lifecycle reference](https://containers.dev/implementors/json_reference/),
 [Tailscale Actions manual](https://tailscale.com/kb/1276/tailscale-github-action),
 and [Antigravity remote-agent manual](https://antigravity.google/docs/remote-agents/).
-These references do not replace the current access policy of the host.
