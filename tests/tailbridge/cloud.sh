@@ -64,10 +64,19 @@ cat > "$T/tools/systemctl" <<'SYSTEMCTL'
 printf '%s\n' "$*" >> "$MOCK_ROOT/systemctl.log"
 case $* in
  *show-environment*) [ "${MOCK_SYSTEMD:-0}" = 1 ];;
- *start*) [ "${MOCK_START_FAIL:-0}" != 1 ];;
+ *start*)
+    [ "${MOCK_START_FAIL:-0}" != 1 ] || exit 1
+    if [ -n "${MOCK_UNIT_PREFIX:-}" ];then
+        sh "$MOCK_UNIT_PREFIX/bridge.sh" --prefix "$MOCK_UNIT_PREFIX" _daemon </dev/null >"$MOCK_ROOT/unit-log" 2>&1 &
+    fi;;
  *) exit 0;;
 esac
 SYSTEMCTL
+cat > "$T/tools/journalctl" <<'JOURNAL'
+#!/bin/sh
+case $* in *--since*"_PID="*) cat "$MOCK_ROOT/unit-log";; *) exit 1;; esac
+JOURNAL
+chmod 700 "$T/tools/journalctl"
 chmod 700 "$T/tools/curl" "$T/tools/wget" "$T/tools/systemctl"
 
 for tool in awk cat chmod cmp cp cut date dirname find id ln ls mkdir mv nohup od pwd rm rmdir sed sh sleep sort tr uname wc;do
@@ -117,6 +126,22 @@ if [ "$kind" = tailscaled ];then
     [ -f "$base/../state/tailscaled.state" ] || printf '%s\n' persistent-mock-identity > "$base/../state/tailscaled.state"
     count=0;[ ! -f "$base/starts" ] || count=$(cat "$base/starts")
     printf '%s\n' "$((count+1))" > "$base/starts"
+    case ${MOCK_BOOT:-} in
+        deny|warn|exit|retry)
+            echo 'monitor: monitor_linux: AF_NETLINK RTMGRP failed, falling back to polling' >&2
+            case $MOCK_BOOT in
+                deny) echo 'private-detail netmon.New: route ip+net: netlinkrib: operation not permitted' >&2;exit 1;;
+                exit) exit 1;;
+                retry) [ "$count" -gt 0 ] || exit 1;;
+            esac;;
+        create) echo 'safesocket.Listen: listen unix private-detail socket: operation not permitted' >&2;exit 1;;
+        socket)
+            if [ ! -f "$base/denied" ];then
+                : > "$base/denied"
+                echo 'listen unix private-detail: bind: operation not permitted' >&2;exit 1
+            fi;;
+        hang) trap '' TERM;exec sleep 120;;
+    esac
     printf '%s\n' ready > "$base/mock-ready"
     sleeper=
     trap 'rm -f "$base/mock-ready";[ -z "$sleeper" ] || kill "$sleeper" 2>/dev/null;exit 0' TERM INT
@@ -125,6 +150,7 @@ fi
 shift
 case ${1:-} in
  status)
+    if [ "${MOCK_BOOT:-}" = hang ];then trap '' TERM;exec sleep 120;fi
     [ -f "$base/mock-ready" ] || exit 1
     state=NeedsLogin;[ ! -f "$base/mock-state" ] || state=$(cat "$base/mock-state")
     printf '{"BackendState":"%s","AuthURL":"https://login.invalid/mock"}\n' "$state";;
@@ -433,6 +459,7 @@ check separate-tmp-and-state-filesystems t_separate_tmp_filesystem
 check bounded-localapi-client t_bounded_status_process
 check ephemeral-option-and-idempotency t_ephemeral
 check control-relay-proxy-isolation-and-cleanup t_control_relay
+. "$KIT/cloud-start.sh"
 . "$KIT/cloud-extra.sh"
 . "$KIT/cloud-listeners.sh"
 . "$KIT/cloud-wrappers.sh"

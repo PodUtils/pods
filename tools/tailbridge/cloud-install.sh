@@ -197,10 +197,27 @@ stage_release(){
         while read -r sr_bin sr_source sr_sha;do verify "$NEW_RELEASE/bin/$sr_bin" "$sr_sha";done < "$WORK/binary-records"
     fi
 }
+controller_files(){
+    for cf_path in bridge.sh bin/cloud-agent bin/tailbridge bin/tailscale bin/podnet bin/tailnet-exec ssh-user-bin/id ssh-user-bin/getent;do
+        cf_file=$PREFIX/$cf_path
+        cf_backup=$WORK/old-$cf_path
+        if [ "$1" = save ];then
+            [ ! -L "$cf_file" ] || die 'controller symlink refused'
+            [ -e "$cf_file" ] || continue
+            [ -f "$cf_file" ] && cp -p "$cf_file" "$cf_backup" || die 'cannot save previous controller files'
+        elif [ -f "$cf_backup" ];then
+            cp -p "$cf_backup" "$cf_file" || die 'cannot restore previous controller files'
+        else
+            rm -f "$cf_file" || die 'cannot remove new controller files'
+        fi
+    done
+}
 rollback(){
-    log 'activation failed; restoring previous managed installation'
+    if [ "$HAD_INSTALL" -eq 1 ];then log 'activation failed; restoring previous managed installation'
+    else log 'activation failed; removing new service and controller files';fi
     # Cleanup uses the new service record before restoring the old one.
-    if [ -f "$PREFIX/installation" ];then stop_runtime;fi
+    if [ -f "$PREFIX/installation" ];then stop_runtime failed;fi
+    controller_files restore
     if [ "$HAD_INSTALL" -eq 1 ];then
         rb_old_mode=$(sed -n '1p' "$WORK/old-installation")
         [ "$SERVICE_MODE" = "$rb_old_mode" ] || remove_unit
@@ -208,7 +225,6 @@ rollback(){
         cp "$WORK/old-environment" "$PREFIX/environment.sh"
         cp "$WORK/old-active" "$PREFIX/active"
         cp "$WORK/old-installation" "$PREFIX/installation"
-        cp "$WORK/old-bridge" "$PREFIX/bridge.sh"
         load_install
         write_unit
         if [ "$WAS_RUNNING" -eq 1 ];then start_runtime;fi
@@ -220,6 +236,9 @@ rollback(){
 cleanup(){
     cl_rc=$?
     trap - 0
+    if [ "$COMMAND" = _daemon ] && [ "$cl_rc" -ne 0 ] && [ -d "$PREFIX/run" ];then
+        printf '%s\n' supervisor > "$PREFIX/run/start-failure"
+    fi
     if [ "$TRANSACTION" -eq 1 ];then
         TRANSACTION=0
         (rollback) || log 'rollback was incomplete; inspect the preserved installation/logs'
@@ -239,8 +258,7 @@ install_node(){
         OLD_SERVICE_MODE=$SERVICE_MODE
         daemon_running && WAS_RUNNING=1
         cp "$PREFIX/config.sh" "$WORK/old-config" && cp "$PREFIX/environment.sh" "$WORK/old-environment" \
-            && cp "$PREFIX/active" "$WORK/old-active" && cp "$PREFIX/installation" "$WORK/old-installation" \
-            && cp "$PREFIX/bridge.sh" "$WORK/old-bridge" || die 'cannot snapshot the previous installation'
+            && cp "$PREFIX/active" "$WORK/old-active" && cp "$PREFIX/installation" "$WORK/old-installation" || die 'cannot snapshot the previous installation'
     else
         SERVICE_NAME=cloud-agent-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n').service
     fi
@@ -251,6 +269,11 @@ install_node(){
         && cmp -s "$PREFIX/config.sh" "$WORK/new-config" && cmp -s "$PREFIX/environment.sh" "$WORK/new-environment" \
         && cmp -s "$SELF" "$PREFIX/bridge.sh";then in_changed=0;fi
     if [ "$in_changed" -eq 1 ];then
+        mkdir "$WORK/old-bin" "$WORK/old-ssh-user-bin" || die 'cannot prepare controller backup'
+        for in_dir in bin ssh-user-bin;do
+            [ ! -L "$PREFIX/$in_dir" ] || die 'controller directory symlink refused'
+        done
+        controller_files save
         if [ "$HAD_INSTALL" -eq 1 ];then
             stop_runtime
             [ "$OLD_SERVICE_MODE" = "$NEW_SERVICE_MODE" ] || remove_unit

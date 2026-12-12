@@ -28,7 +28,8 @@ daemon_running(){
     alive "$dr_owner"
 }
 sc(){
-    if [ "$SERVICE_MODE" = systemd-user ];then systemctl --user "$@";else systemctl "$@";fi
+    if [ "$SERVICE_MODE" = systemd-user ];then set -- --user "$@";fi
+    bounded 25 systemctl "$@"
 }
 choose_service(){
     case $PERSISTENCE in auto|required|none) :;; *) die 'invalid persistence mode';; esac
@@ -36,9 +37,9 @@ choose_service(){
     [ "$PERSISTENCE" != none ] || return 0
     if command -v systemctl >/dev/null 2>&1;then
         if [ "$UID_NUM" = 0 ];then
-            if systemctl show-environment >/dev/null 2>&1;then SERVICE_MODE=systemd-system;fi
+            if bounded 5 systemctl show-environment >/dev/null 2>&1;then SERVICE_MODE=systemd-system;fi
         else
-            if systemctl --user show-environment >/dev/null 2>&1;then SERVICE_MODE=systemd-user;fi
+            if bounded 5 systemctl --user show-environment >/dev/null 2>&1;then SERVICE_MODE=systemd-user;fi
         fi
     fi
     [ "$PERSISTENCE" != required ] || [ "$SERVICE_MODE" != process ] || die 'no usable systemd manager; persistence required'
@@ -92,6 +93,7 @@ remove_unit(){
     fi
 }
 stop_runtime(){
+    sr_reason=${1:-normal}
     case $SERVICE_MODE in systemd-*) sc stop "$SERVICE_NAME" >/dev/null || die 'could not stop managed unit';; esac
     if daemon_running;then
         sr_id=$dr_owner
@@ -99,12 +101,15 @@ stop_runtime(){
         kill -TERM "$1" 2>/dev/null || :
         sr_count=0
         while alive "$sr_id";do
+            # A supervisor can be waiting for a child that ignores TERM.
+            if [ "$sr_reason" = failed ] && [ "$sr_count" -eq 2 ];then stop_orphan failed;fi
             sr_count=$((sr_count+1));[ "$sr_count" -lt 20 ] || die 'supervisor did not stop; no duplicate started'
             sleep 1
         done
     fi
-    stop_orphan
+    stop_orphan "$sr_reason"
     stop_control_relay
+    rm -f "$PREFIX/run/supervisor" "$PREFIX/run/start-failure"
 }
 stop_control_relay(){
     [ -f "$PREFIX/run/control-relay.ready" ] || return 0
@@ -149,12 +154,14 @@ YAML
     export HTTPS_PROXY HTTP_PROXY ALL_PROXY https_proxy http_proxy all_proxy
 }
 stop_orphan(){
+    so_reason=${1:-normal}
     if [ -f "$PREFIX/run/child" ];then
         so_id=$(cat "$PREFIX/run/child")
         if alive "$so_id";then
             set -- $so_id;kill -TERM "$1" 2>/dev/null || :
             so_count=0
             while alive "$so_id";do
+                if [ "$so_reason" = failed ] && [ "$so_count" -eq 2 ];then kill -KILL "$1" 2>/dev/null || :;fi
                 so_count=$((so_count+1));[ "$so_count" -lt 20 ] || die 'orphaned daemon did not stop'
                 sleep 1
             done
@@ -170,7 +177,7 @@ ts(){
 backend(){
     be_active=$(cat "$PREFIX/active")
     valid_sha "$be_active" || die 'invalid active pointer'
-    if bounded 5 "$PREFIX/releases/$be_active/bin/tailscale" "--socket=$PREFIX/run/ts.sock" status --json > "$WORK/status.json" 2>/dev/null;then :;fi
+    if bounded "${1:-5}" "$PREFIX/releases/$be_active/bin/tailscale" "--socket=$PREFIX/run/ts.sock" status --json > "$WORK/status.json" 2>/dev/null;then :;fi
     if awk -f "$WORK/json.awk" "$WORK/status.json" > "$WORK/status.tsv" 2>/dev/null;then
         jget "$WORK/status.tsv" /BackendState || printf '%s\n' Unreachable
     else printf '%s\n' Unreachable;fi
@@ -192,25 +199,80 @@ bounded(){
     wait "$bd_guard" 2>/dev/null || :
     return "$bd_rc"
 }
+daemon_output(){
+    if [ "$SERVICE_MODE" = process ];then
+        df_size=$(wc -c < "$sp_log") || return
+        df_bytes=$((df_size-sp_offset))
+        [ "$df_bytes" -gt 0 ] || return 0
+        [ "$df_bytes" -le 65536 ] || df_bytes=65536
+        tail -c "$df_bytes" "$sp_log" 2>/dev/null
+    elif [ -n "$sp_since" ] && command -v journalctl >/dev/null 2>&1;then
+        set -- -b -n 32 --no-pager -o cat --since "@$sp_since" -u "$SERVICE_NAME" "_PID=$sp_pid"
+        if [ "$SERVICE_MODE" = systemd-user ];then set -- --user "$@";fi
+        bounded 2 journalctl "$@" 2>/dev/null
+    fi
+}
+daemon_failure(){
+    # Only inspect the current child after exit. A polling warning is recoverable.
+    daemon_output | awk '
+        /netmon[.]New: .*netlinkrib: (operation not permitted|permission denied)/ {print "netlink";exit}
+        /listen unix .* bind: (operation not permitted|permission denied)/ {print "bind";exit}
+        /listen unix .* socket: (operation not permitted|permission denied)/ {print "socket";exit}
+    '
+}
 start_runtime(){
+    st_new=0;st_owner=
+    if ! daemon_running;then
+        st_new=1
+        rm -f "$PREFIX/run/start-failure"
+    fi
+    st_deadline=$(($(uptime_seconds)+30))
     case $SERVICE_MODE in
-        systemd-*) sc start "$SERVICE_NAME" >/dev/null || die 'could not start managed unit';;
+        systemd-*)
+            if ! sc start "$SERVICE_NAME" >/dev/null;then
+                if [ "$st_new" -eq 1 ] && [ "$TRANSACTION" -eq 0 ];then stop_runtime failed;fi
+                die 'could not start managed unit'
+            fi;;
         process)
-            if ! daemon_running;then
+            if [ "$st_new" -eq 1 ];then
                 stop_orphan
                 rm -f "$PREFIX/run/supervisor" "$PREFIX/run/child"
                 if [ -f "$PREFIX/logs/daemon.log" ] && [ "$(wc -c < "$PREFIX/logs/daemon.log")" -gt 4194304 ];then
                     mv -f "$PREFIX/logs/daemon.log" "$PREFIX/logs/daemon.log.1" || die 'log rotation failed'
                 fi
                 nohup sh "$PREFIX/bridge.sh" --prefix "$PREFIX" _daemon </dev/null >> "$PREFIX/logs/daemon.log" 2>&1 &
+                st_owner=$(identity "$!" 2>/dev/null || :)
             fi;;
     esac
-    st_deadline=$(($(uptime_seconds)+30))
-    while [ "$(uptime_seconds)" -lt "$st_deadline" ];do
-        [ "$(backend)" = Unreachable ] || return 0
+    st_error='daemon readiness timed out'
+    while :;do
+        st_left=$((st_deadline-$(uptime_seconds)))
+        [ "$st_left" -gt 0 ] || break
+        if [ "$st_new" -eq 1 ];then
+            case $(cat "$PREFIX/run/start-failure" 2>/dev/null || :) in
+                netlink) st_error='tailscaled exited: host denied route netlink access; use a host that permits route queries';break;;
+                bind) st_error='tailscaled exited: host denied Unix socket bind; check prefix permissions and host policy';break;;
+                socket) st_error='tailscaled exited: host denied Unix socket creation; use a host that permits Unix sockets';break;;
+                daemon) st_error='tailscaled exited twice before readiness';break;;
+                supervisor) st_error='supervisor exited before readiness';break;;
+            esac
+            if [ "$SERVICE_MODE" = process ] && ! alive "$st_owner";then
+                st_error='supervisor exited before readiness';break
+            fi
+        fi
+        st_child=$(cat "$PREFIX/run/child" 2>/dev/null || :)
+        if alive "$st_child";then
+            # Reserve two seconds for a status client that ignores TERM.
+            st_limit=$((st_left-2))
+            [ "$st_limit" -gt 0 ] || break
+            [ "$st_limit" -le 5 ] || st_limit=5
+            if [ "$(backend "$st_limit")" != Unreachable ] && alive "$st_child";then return 0;fi
+        fi
         sleep 1
     done
-    die 'daemon readiness failed; inspect logs/daemon.log or the unit journal'
+    log "$st_error"
+    if [ "$st_new" -eq 1 ] && [ "$TRANSACTION" -eq 0 ];then stop_runtime failed;fi
+    exit 1
 }
 supervise(){
     if [ -f "$PREFIX/run/supervisor" ];then
@@ -227,7 +289,8 @@ supervise(){
     rm -f "$sp_claim"
     trap 'trap "" TERM INT; [ -z "$CHILD" ] || kill -TERM "$CHILD" 2>/dev/null; [ -z "$CHILD" ] || wait "$CHILD" 2>/dev/null; stop_control_relay; rm -f "$PREFIX/run/supervisor" "$PREFIX/run/child"; exit 0' TERM INT
     trap '' HUP
-    sp_delay=1
+    sp_delay=1;sp_exits=0
+    sp_log=$PREFIX/logs/daemon.log
     while :;do
         [ -r "$PREFIX/config.sh" ] || die 'private node configuration is missing'
         load_config
@@ -250,9 +313,18 @@ supervise(){
             "--statedir=$PREFIX/state" --no-logs-no-support
         [ -z "$HTTP_PROXY_LISTEN" ] || set -- "$@" "--outbound-http-proxy-listen=$HTTP_PROXY_LISTEN"
         [ -z "$SOCKS5_LISTEN" ] || set -- "$@" "--socks5-server=$SOCKS5_LISTEN"
+        if [ "$SERVICE_MODE" = process ];then
+            sp_offset=$(wc -c < "$sp_log") || die 'cannot read daemon log size'
+        else sp_since=$(date +%s 2>/dev/null || :);fi
         "$PREFIX/releases/$sp_active/bin/tailscaled" "$@" &
-        CHILD=$!;identity "$CHILD" > "$PREFIX/run/child" || :
+        CHILD=$!;sp_pid=$CHILD;identity "$CHILD" > "$PREFIX/run/child" || :
         wait "$CHILD";sp_rc=$?;CHILD=;rm -f "$PREFIX/run/child"
+        sp_exits=$((sp_exits+1))
+        sp_failure=$(daemon_failure)
+        if [ -z "$sp_failure" ] && [ "$sp_exits" -ge 2 ];then sp_failure=daemon;fi
+        if [ -n "$sp_failure" ];then
+            printf '%s\n' "$sp_failure" > "$PREFIX/run/start-failure"
+        fi
         log "tailscaled exited ($sp_rc); retry in ${sp_delay}s"
         sleep "$sp_delay" & CHILD=$!;wait "$CHILD";CHILD=
         if [ "$(($(uptime_seconds)-sp_start))" -gt 60 ];then sp_delay=1
