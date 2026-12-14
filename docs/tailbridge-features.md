@@ -124,6 +124,12 @@ detached supervision, relocation/repair, proxy/CA capture, environment
 refresh, controller wrappers, tailnet-exec, explicit control relay,
 private DERP WebSocket choices, trial activation and activation rollback.
 
+Sealed rootless containers can give a process an empty supplementary
+group list while the account database lists groups. A rootless daemon
+cannot change its groups. The node's `id` helper reports the groups of
+the daemon process to Tailscale SSH, so a login as the daemon's account
+succeeds.
+
 For the selected SSH relay origin, a daemon with `daemon-relay-mint-v1`
 manages relay access and renewal. Other relay selections and older
 daemons retain the private podnet proxy. A permanent native failure

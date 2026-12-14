@@ -85,8 +85,14 @@ can restart it. After a restart, enroll an ephemeral node again.
 `--no-login` installs and starts the daemon. Use `cloud up` to enroll
 later. Check `cloud status` for `backend=Running`.
 
+The installed controller `$NODE_PREFIX/bridge.sh` manages its own node
+when you give no `--prefix`. The wrappers in `$NODE_PREFIX/bin` also
+select the node. `cloud env` prints `PATH` and `TS_SOCKET` for a shell.
+
 `--persistence auto` uses systemd when available. Otherwise it uses the
-detached shell supervisor. Select `required` to require systemd or `none`
+detached shell supervisor. The supervisor starts in a new session when
+`setsid` is available. Some command runners end the session of a command
+after it returns, also its background processes. Select `required` to require systemd or `none`
 to use the supervisor. A user service can need systemd lingering to
 survive logout. A provider that ends all session processes needs
 its own documented daemon or start hook. A filesystem snapshot does not

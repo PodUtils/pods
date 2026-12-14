@@ -112,6 +112,9 @@ sh "$TAILBRIDGE" cloud --prefix "$NODE_PREFIX" --ephemeral
 sh "$TAILBRIDGE" cloud status --prefix "$NODE_PREFIX"
 ```
 
+The installed `$NODE_PREFIX/bridge.sh` selects its own
+node.
+
 Use `--persistent-identity` for enrollment that survives a restart.
 Ephemeral nodes need a new login after a restart. Exit 2 can mean that
 approval is pending or the node is disconnected. Check the node status
@@ -248,8 +251,14 @@ can restart it. After a restart, enroll an ephemeral node again.
 `--no-login` installs and starts the daemon. Use `cloud up` to enroll
 later. Check `cloud status` for `backend=Running`.
 
+The installed controller `$NODE_PREFIX/bridge.sh` manages its own node
+when you give no `--prefix`. The wrappers in `$NODE_PREFIX/bin` also
+select the node. `cloud env` prints `PATH` and `TS_SOCKET` for a shell.
+
 `--persistence auto` uses systemd when available. Otherwise it uses the
-detached shell supervisor. Select `required` to require systemd or `none`
+detached shell supervisor. The supervisor starts in a new session when
+`setsid` is available. Some command runners end the session of a command
+after it returns, also its background processes. Select `required` to require systemd or `none`
 to use the supervisor. A user service can need systemd lingering to
 survive logout. A provider that ends all session processes needs
 its own documented daemon or start hook. A filesystem snapshot does not
@@ -591,7 +600,9 @@ The node controller needs Linux `/proc`, `/dev/urandom`, Unix sockets and
 executable private storage. A normal root account or ordinary uid can use
 it. An unknown uid can use the cloud runtime's private account lookup
 helpers. These do not edit `/etc/passwd`. Rootless Tailscale SSH can serve
-only the daemon's uid. PTY restrictions and SSH policy still apply.
+only the daemon's uid. PTY restrictions and SSH policy still apply. A
+rootless node reports the real groups of the daemon to Tailscale SSH. Thus
+an empty group list from the sandbox does not stop a login.
 
 Select the exact prefix on a durable provider volume when identity must
 survive machine replacement. A detached process cannot survive a provider
@@ -616,6 +627,7 @@ provider's secret store. A script cannot read a proxy-only secret.
 | GitHub Actions | Workflow setup step or reviewed Tailscale action | Keep the node within the job. Use action cleanup or stop/logout explicitly. Use OIDC or an ephemeral scoped key when supported. |
 | Antigravity remote agent | `.agents/environment.json` or project setup | Use supported terminals or daemon tasks. A fresh shell must reload the private host profile. Do not assume exports survive. |
 | Jules or another service | Provider setup or export interface | Check that the setup runs in a new session. |
+| Sealed command runner (a managed container driven by single commands) | Explicit install command with `--no-login` | The runner can end the session of each command after it returns. The supervisor starts in a new session. |
 | Other Linux VM/container | Explicit setup command | Run the installed controller at each supported start. Check uid, private storage, egress and process lifetime. |
 
 Use `host setup` in a start hook to load client settings or enroll a private node.
@@ -1022,6 +1034,12 @@ durable/ephemeral identity, unchanged-daemon reuse, system/user services,
 detached supervision, relocation/repair, proxy/CA capture, environment
 refresh, controller wrappers, tailnet-exec, explicit control relay,
 private DERP WebSocket choices, trial activation and activation rollback.
+
+Sealed rootless containers can give a process an empty supplementary
+group list while the account database lists groups. A rootless daemon
+cannot change its groups. The node's `id` helper reports the groups of
+the daemon process to Tailscale SSH, so a login as the daemon's account
+succeeds.
 
 For the selected SSH relay origin, a daemon with `daemon-relay-mint-v1`
 manages relay access and renewal. Other relay selections and older
@@ -2966,7 +2984,13 @@ start_runtime(){
                 if [ -f "$PREFIX/logs/daemon.log" ] && [ "$(wc -c < "$PREFIX/logs/daemon.log")" -gt 4194304 ];then
                     mv -f "$PREFIX/logs/daemon.log" "$PREFIX/logs/daemon.log.1" || die 'log rotation failed'
                 fi
-                nohup sh "$PREFIX/bridge.sh" --prefix "$PREFIX" _daemon </dev/null >> "$PREFIX/logs/daemon.log" 2>&1 &
+                # Some command runners end the session of a command after it returns.
+                # A new session keeps the supervisor alive after that cleanup.
+                if command -v setsid >/dev/null 2>&1;then
+                    nohup setsid sh "$PREFIX/bridge.sh" --prefix "$PREFIX" _daemon </dev/null >> "$PREFIX/logs/daemon.log" 2>&1 &
+                else
+                    nohup sh "$PREFIX/bridge.sh" --prefix "$PREFIX" _daemon </dev/null >> "$PREFIX/logs/daemon.log" 2>&1 &
+                fi
                 st_owner=$(identity "$!" 2>/dev/null || :)
             fi;;
     esac
@@ -2983,7 +3007,7 @@ start_runtime(){
                 daemon) st_error='tailscaled exited twice before readiness';break;;
                 supervisor) st_error='supervisor exited before readiness';break;;
             esac
-            if [ "$SERVICE_MODE" = process ] && ! alive "$st_owner";then
+            if [ "$SERVICE_MODE" = process ] && ! alive "$st_owner" && ! daemon_running;then
                 st_error='supervisor exited before readiness';break
             fi
         fi
@@ -3161,30 +3185,62 @@ write_config(){
     save_environment
 }
 ssh_helpers(){
-    if [ -r /etc/passwd ] && awk -F: -v uid="$UID_NUM" '$3==uid{ok=1}END{exit !ok}' /etc/passwd;then return;fi
+    sh_account=0
+    if [ -r /etc/passwd ] && awk -F: -v uid="$UID_NUM" '$3==uid{ok=1}END{exit !ok}' /etc/passwd;then sh_account=1;fi
+    # A root daemon sets the groups of a session itself.
+    if [ "$sh_account" -eq 1 ] && [ "$UID_NUM" = 0 ];then return;fi
     mkdir -p "$PREFIX/ssh-user-bin" || die 'cannot create SSH user helpers'
-    sh_user=${USER:-agent$UID_NUM}
-    case $sh_user in ''|*[!a-z0-9_-]*) sh_user=agent$UID_NUM;; esac
-    sh_home=${HOME:-$PREFIX/home};sh_shell=${SHELL:-/bin/sh}
-    case $sh_home:$sh_shell in *'
+    if [ "$sh_account" -eq 1 ];then
+        sh_user=$(awk -F: -v uid="$UID_NUM" '$3==uid{print $1;exit}' /etc/passwd)
+    else
+        sh_user=${USER:-agent$UID_NUM}
+        case $sh_user in ''|*[!a-z0-9_-]*) sh_user=agent$UID_NUM;; esac
+    fi
+    rm -f "$PREFIX/ssh-user-bin/getent" || die 'cannot replace SSH user helpers'
+    if [ "$sh_account" -eq 0 ];then
+        sh_home=${HOME:-$PREFIX/home};sh_shell=${SHELL:-/bin/sh}
+        case $sh_home:$sh_shell in *'
 '*) die 'invalid account home/shell';; esac
-    sh_entry=$sh_user:x:$UID_NUM:$GID_NUM:$sh_user:$sh_home:$sh_shell
-    {
-        printf '%s\n' '#!/bin/sh'
-        printf 'entry=';quote "$sh_entry";printf '\nname=';quote "$sh_user";printf '\nuid=';quote "$UID_NUM";printf '\ngid=';quote "$GID_NUM";printf '\n'
-        cat <<'SHGETENT'
+        sh_entry=$sh_user:x:$UID_NUM:$GID_NUM:$sh_user:$sh_home:$sh_shell
+        {
+            printf '%s\n' '#!/bin/sh'
+            printf 'entry=';quote "$sh_entry";printf '\nname=';quote "$sh_user";printf '\nuid=';quote "$UID_NUM";printf '\ngid=';quote "$GID_NUM";printf '\n'
+            cat <<'SHGETENT'
 table=${1:-};[ "$#" -eq 0 ] || shift
 [ "${1:-}" != -- ] || shift
 case ${1:-$name} in "$name"|"$uid"|"$gid") :;; *) exit 2;; esac
 case $table in passwd) printf '%s\n' "$entry";; group) printf '%s:x:%s:\n' "$name" "$gid";; *) exit 2;; esac
 SHGETENT
-    } > "$PREFIX/ssh-user-bin/getent"
+        } > "$PREFIX/ssh-user-bin/getent"
+        chmod 700 "$PREFIX/ssh-user-bin/getent" || die 'cannot set helper permissions'
+    fi
     {
-        printf '%s\n' '#!/bin/sh' '[ "${1:-}" = -Gz ] || exit 2'
-        printf 'printf '\''%%s\\000'\'' ';quote "$GID_NUM";printf '\n'
+        printf '%s\n' '#!/bin/sh'
+        printf 'name=';quote "$sh_user";printf '\nuid=';quote "$UID_NUM";printf '\ngid=';quote "$GID_NUM";printf '\naccount=';quote "$sh_account";printf '\n'
+        cat <<'SHID'
+# Tailscale SSH asks `id -Gz USER` for the session groups. A rootless
+# daemon cannot call setgroups, and Tailscale accepts that refusal only
+# when the list equals the current groups. The account database can list
+# groups that the sandbox did not give, so report the groups of this process.
+if [ "${1:-}" = -Gz ] && [ "$#" -le 2 ];then
+    case ${2-$name} in
+        "$name"|"$uid")
+            if [ -r /proc/self/status ];then
+                sed -n 's/^Groups:[[:space:]]*//p' /proc/self/status | tr -s ' \t' '\n\n' | sed '/^$/d' | tr '\n' '\000'
+                exit 0
+            fi
+            [ "$account" = 1 ] || { printf '%s\000' "$gid";exit 0; };;
+    esac
+fi
+[ "$account" = 1 ] && [ -z "${TAILBRIDGE_ID_HELPER:-}" ] || exit 2
+TAILBRIDGE_ID_HELPER=1;export TAILBRIDGE_ID_HELPER
+helper_dir=$(CDPATH='' cd -P "$(dirname "$0")" && pwd) || exit 2
+PATH=${PATH#"$helper_dir:"}
+exec id "$@"
+SHID
     } > "$PREFIX/ssh-user-bin/id"
-    chmod 700 "$PREFIX/ssh-user-bin/getent" "$PREFIX/ssh-user-bin/id" || die 'cannot set helper permissions'
-    log "private SSH account: $sh_user (uid $UID_NUM only)"
+    chmod 700 "$PREFIX/ssh-user-bin/id" || die 'cannot set helper permissions'
+    if [ "$sh_account" -eq 0 ];then log "private SSH account: $sh_user (uid $UID_NUM only)";fi
 }
 write_wrappers(){
     mkdir -p "$PREFIX/bin" || die 'cannot create wrapper directory'
@@ -3461,6 +3517,13 @@ main(){
             printf 'BUNDLE.sha256 pin: %s\n' "$(sha256 "$OUTPUT/BUNDLE.sha256")"
         fi
         return
+    fi
+    # The installed controller manages its own node when no prefix is given.
+    if [ -z "$PREFIX" ] && [ "${SELF##*/}" = bridge.sh ];then
+        main_self_dir=$(CDPATH='' cd -P "$(dirname "$SELF")" && pwd) || main_self_dir=
+        if [ -n "$main_self_dir" ] && [ -f "$main_self_dir/installation" ] && [ -f "$main_self_dir/active" ];then
+            PREFIX=$main_self_dir
+        fi
     fi
     if [ -z "$PREFIX" ];then
         if [ "$UID_NUM" = 0 ];then PREFIX=/opt/cloud-agent-bridge

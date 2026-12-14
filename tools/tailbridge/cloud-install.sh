@@ -79,30 +79,62 @@ write_config(){
     save_environment
 }
 ssh_helpers(){
-    if [ -r /etc/passwd ] && awk -F: -v uid="$UID_NUM" '$3==uid{ok=1}END{exit !ok}' /etc/passwd;then return;fi
+    sh_account=0
+    if [ -r /etc/passwd ] && awk -F: -v uid="$UID_NUM" '$3==uid{ok=1}END{exit !ok}' /etc/passwd;then sh_account=1;fi
+    # A root daemon sets the groups of a session itself.
+    if [ "$sh_account" -eq 1 ] && [ "$UID_NUM" = 0 ];then return;fi
     mkdir -p "$PREFIX/ssh-user-bin" || die 'cannot create SSH user helpers'
-    sh_user=${USER:-agent$UID_NUM}
-    case $sh_user in ''|*[!a-z0-9_-]*) sh_user=agent$UID_NUM;; esac
-    sh_home=${HOME:-$PREFIX/home};sh_shell=${SHELL:-/bin/sh}
-    case $sh_home:$sh_shell in *'
+    if [ "$sh_account" -eq 1 ];then
+        sh_user=$(awk -F: -v uid="$UID_NUM" '$3==uid{print $1;exit}' /etc/passwd)
+    else
+        sh_user=${USER:-agent$UID_NUM}
+        case $sh_user in ''|*[!a-z0-9_-]*) sh_user=agent$UID_NUM;; esac
+    fi
+    rm -f "$PREFIX/ssh-user-bin/getent" || die 'cannot replace SSH user helpers'
+    if [ "$sh_account" -eq 0 ];then
+        sh_home=${HOME:-$PREFIX/home};sh_shell=${SHELL:-/bin/sh}
+        case $sh_home:$sh_shell in *'
 '*) die 'invalid account home/shell';; esac
-    sh_entry=$sh_user:x:$UID_NUM:$GID_NUM:$sh_user:$sh_home:$sh_shell
-    {
-        printf '%s\n' '#!/bin/sh'
-        printf 'entry=';quote "$sh_entry";printf '\nname=';quote "$sh_user";printf '\nuid=';quote "$UID_NUM";printf '\ngid=';quote "$GID_NUM";printf '\n'
-        cat <<'SHGETENT'
+        sh_entry=$sh_user:x:$UID_NUM:$GID_NUM:$sh_user:$sh_home:$sh_shell
+        {
+            printf '%s\n' '#!/bin/sh'
+            printf 'entry=';quote "$sh_entry";printf '\nname=';quote "$sh_user";printf '\nuid=';quote "$UID_NUM";printf '\ngid=';quote "$GID_NUM";printf '\n'
+            cat <<'SHGETENT'
 table=${1:-};[ "$#" -eq 0 ] || shift
 [ "${1:-}" != -- ] || shift
 case ${1:-$name} in "$name"|"$uid"|"$gid") :;; *) exit 2;; esac
 case $table in passwd) printf '%s\n' "$entry";; group) printf '%s:x:%s:\n' "$name" "$gid";; *) exit 2;; esac
 SHGETENT
-    } > "$PREFIX/ssh-user-bin/getent"
+        } > "$PREFIX/ssh-user-bin/getent"
+        chmod 700 "$PREFIX/ssh-user-bin/getent" || die 'cannot set helper permissions'
+    fi
     {
-        printf '%s\n' '#!/bin/sh' '[ "${1:-}" = -Gz ] || exit 2'
-        printf 'printf '\''%%s\\000'\'' ';quote "$GID_NUM";printf '\n'
+        printf '%s\n' '#!/bin/sh'
+        printf 'name=';quote "$sh_user";printf '\nuid=';quote "$UID_NUM";printf '\ngid=';quote "$GID_NUM";printf '\naccount=';quote "$sh_account";printf '\n'
+        cat <<'SHID'
+# Tailscale SSH asks `id -Gz USER` for the session groups. A rootless
+# daemon cannot call setgroups, and Tailscale accepts that refusal only
+# when the list equals the current groups. The account database can list
+# groups that the sandbox did not give, so report the groups of this process.
+if [ "${1:-}" = -Gz ] && [ "$#" -le 2 ];then
+    case ${2-$name} in
+        "$name"|"$uid")
+            if [ -r /proc/self/status ];then
+                sed -n 's/^Groups:[[:space:]]*//p' /proc/self/status | tr -s ' \t' '\n\n' | sed '/^$/d' | tr '\n' '\000'
+                exit 0
+            fi
+            [ "$account" = 1 ] || { printf '%s\000' "$gid";exit 0; };;
+    esac
+fi
+[ "$account" = 1 ] && [ -z "${TAILBRIDGE_ID_HELPER:-}" ] || exit 2
+TAILBRIDGE_ID_HELPER=1;export TAILBRIDGE_ID_HELPER
+helper_dir=$(CDPATH='' cd -P "$(dirname "$0")" && pwd) || exit 2
+PATH=${PATH#"$helper_dir:"}
+exec id "$@"
+SHID
     } > "$PREFIX/ssh-user-bin/id"
-    chmod 700 "$PREFIX/ssh-user-bin/getent" "$PREFIX/ssh-user-bin/id" || die 'cannot set helper permissions'
-    log "private SSH account: $sh_user (uid $UID_NUM only)"
+    chmod 700 "$PREFIX/ssh-user-bin/id" || die 'cannot set helper permissions'
+    if [ "$sh_account" -eq 0 ];then log "private SSH account: $sh_user (uid $UID_NUM only)";fi
 }
 write_wrappers(){
     mkdir -p "$PREFIX/bin" || die 'cannot create wrapper directory'

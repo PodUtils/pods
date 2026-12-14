@@ -37,7 +37,9 @@ The node controller needs Linux `/proc`, `/dev/urandom`, Unix sockets and
 executable private storage. A normal root account or ordinary uid can use
 it. An unknown uid can use the cloud runtime's private account lookup
 helpers. These do not edit `/etc/passwd`. Rootless Tailscale SSH can serve
-only the daemon's uid. PTY restrictions and SSH policy still apply.
+only the daemon's uid. PTY restrictions and SSH policy still apply. A
+rootless node reports the real groups of the daemon to Tailscale SSH. Thus
+an empty group list from the sandbox does not stop a login.
 
 Select the exact prefix on a durable provider volume when identity must
 survive machine replacement. A detached process cannot survive a provider
@@ -62,6 +64,7 @@ provider's secret store. A script cannot read a proxy-only secret.
 | GitHub Actions | Workflow setup step or reviewed Tailscale action | Keep the node within the job. Use action cleanup or stop/logout explicitly. Use OIDC or an ephemeral scoped key when supported. |
 | Antigravity remote agent | `.agents/environment.json` or project setup | Use supported terminals or daemon tasks. A fresh shell must reload the private host profile. Do not assume exports survive. |
 | Jules or another service | Provider setup or export interface | Check that the setup runs in a new session. |
+| Sealed command runner (a managed container driven by single commands) | Explicit install command with `--no-login` | The runner can end the session of each command after it returns. The supervisor starts in a new session. |
 | Other Linux VM/container | Explicit setup command | Run the installed controller at each supported start. Check uid, private storage, egress and process lifetime. |
 
 Use `host setup` in a start hook to load client settings or enroll a private node.
