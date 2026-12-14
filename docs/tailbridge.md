@@ -85,9 +85,25 @@ can restart it. After a restart, enroll an ephemeral node again.
 `--no-login` installs and starts the daemon. Use `cloud up` to enroll
 later. Check `cloud status` for `backend=Running`.
 
+For enrollment without a browser, add `--auth-key-file FILE` to the
+install command or to `cloud up`. Do not use it with `--no-login`. The
+key must be pre-authorized and must permit the saved tags. The
+controller copies the key to a private temporary file and gives only
+that file to Tailscale. The key is never in argv or output. The
+controller does not remove FILE; remove it after enrollment. A
+single-use key enrolls an ephemeral node once. After a daemon restart,
+enroll again with a new key.
+
 The installed controller `$NODE_PREFIX/bridge.sh` manages its own node
 when you give no `--prefix`. The wrappers in `$NODE_PREFIX/bin` also
 select the node. `cloud env` prints `PATH` and `TS_SOCKET` for a shell.
+
+Some proxies pass only WebSocket upgrades. Tailscale DERP then fails
+with HTTP 426 on a plain upgrade. Use `--derp-ws-stock` to connect to
+each DERP region, also the regions of Tailscale, over WebSocket. The
+setting is saved with the node and stays through `repair`, `--latest`
+and `--refresh-environment`. `--no-derp-ws-stock` removes it. Use
+`--derp-ws-regions` only for private regions.
 
 `--persistence auto` uses systemd when available. Otherwise it uses the
 detached shell supervisor. The supervisor starts in a new session when

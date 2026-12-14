@@ -28,7 +28,7 @@ check_listener_config(){
 }
 load_config(){
     HOSTNAME_SAVED=;TAGS=tag:cloud-agents;SSH_ENABLED=true;ACCEPT_DNS=false;EXIT_NODE=false
-    WS_REGIONS=;PREFERRED_REGION=;WS_FALLBACK=off
+    WS_REGIONS=;PREFERRED_REGION=;WS_FALLBACK=off;DERP_WS_STOCK=false
     CONTROL_RELAY=
     EPHEMERAL=false
     HTTP_PROXY_LISTEN=;SOCKS5_LISTEN=
@@ -49,6 +49,7 @@ write_config(){
     [ -z "$OPT_WS" ] || WS_REGIONS=$OPT_WS
     [ -z "$OPT_REGION" ] || PREFERRED_REGION=$OPT_REGION
     [ -z "$OPT_FALLBACK" ] || WS_FALLBACK=$OPT_FALLBACK
+    [ -z "$OPT_DERP_WS_STOCK" ] || DERP_WS_STOCK=$OPT_DERP_WS_STOCK
     [ -z "$OPT_EPHEMERAL" ] || EPHEMERAL=$OPT_EPHEMERAL
     case $OPT_CONTROL_RELAY in off) CONTROL_RELAY=;; '') :;; *) CONTROL_RELAY=$OPT_CONTROL_RELAY;; esac
     case $OPT_HTTP_PROXY_LISTEN in off) HTTP_PROXY_LISTEN=;; '') :;; *) HTTP_PROXY_LISTEN=$OPT_HTTP_PROXY_LISTEN;; esac
@@ -66,15 +67,19 @@ write_config(){
         printf '%s\n' "$WS_REGIONS" | awk -F, -v v="$PREFERRED_REGION" '{for(i=1;i<=NF;i++)if($i==v&&v~/^[0-9]+$/)ok=1}END{exit !ok}' || die 'preferred region must be in the WebSocket list'
     fi
     case $WS_FALLBACK in off) :;; on|auto) [ -n "$PREFERRED_REGION" ] || die 'DERP fallback needs a private preferred region';; *) die 'invalid fallback';; esac
+    case $DERP_WS_STOCK in true|false) :;; *) die 'invalid stock DERP WebSocket setting';; esac
     {
         wc_value=
-        for wc_key in HOSTNAME_SAVED TAGS SSH_ENABLED ACCEPT_DNS EXIT_NODE WS_REGIONS PREFERRED_REGION WS_FALLBACK CONTROL_RELAY EPHEMERAL HTTP_PROXY_LISTEN SOCKS5_LISTEN;do
+        for wc_key in HOSTNAME_SAVED TAGS SSH_ENABLED ACCEPT_DNS EXIT_NODE WS_REGIONS PREFERRED_REGION WS_FALLBACK DERP_WS_STOCK CONTROL_RELAY EPHEMERAL HTTP_PROXY_LISTEN SOCKS5_LISTEN;do
             eval 'wc_value=${'"$wc_key"'}'
             printf '%s=' "$wc_key";quote "$wc_value";printf '\n'
         done
         printf 'export TS_DERP_WS_REGIONS=';quote "$WS_REGIONS";printf '\n'
         printf 'export TS_PREFER_DERP_REGION=';quote "$PREFERRED_REGION";printf '\n'
         printf 'export TS_DERP_WS_FALLBACK=';quote "$WS_FALLBACK";printf '\n'
+        # A proxy that passes only WebSocket upgrades needs DERP over WebSocket in each region.
+        wc_stock=;[ "$DERP_WS_STOCK" = false ] || wc_stock=true
+        printf 'export TS_DEBUG_DERP_WS_CLIENT=';quote "$wc_stock";printf '\n'
     } > "$WORK/new-config"
     save_environment
 }
@@ -184,13 +189,30 @@ TSWRAPPER
 emit_env(){
     printf 'export PATH=';quote "$PREFIX/bin";printf ':"$PATH"\nexport TS_SOCKET=';quote "$PREFIX/run/ts.sock";printf '\n'
 }
+auth_key_copy(){
+    [ -f "$AUTH_KEY_FILE" ] && [ -r "$AUTH_KEY_FILE" ] || die 'auth key file is not a readable file'
+    # The key reaches Tailscale only as a private file. It never enters argv or output.
+    tr -d '\r\n' < "$AUTH_KEY_FILE" > "$WORK/auth-key" || die 'cannot copy the auth key'
+    [ -s "$WORK/auth-key" ] || { rm -f "$WORK/auth-key";die 'auth key file is empty'; }
+}
 configure_up(){
     load_config
     cu_state=$(backend)
     set -- "--hostname=$HOSTNAME_SAVED" "--advertise-tags=$TAGS" "--ssh=$SSH_ENABLED" \
         "--accept-dns=$ACCEPT_DNS" --accept-routes=false --shields-up=false "--advertise-exit-node=$EXIT_NODE"
     if [ "$cu_state" = Running ];then
+        [ -z "$AUTH_KEY_FILE" ] || log 'node is already connected; the auth key was not used'
         ts set "$@" || die 'tailscale set failed'
+    elif [ -n "$AUTH_KEY_FILE" ];then
+        auth_key_copy
+        if ts up "$@" "--auth-key=file:$WORK/auth-key" "--timeout=${AUTH_TIMEOUT}s" > "$WORK/up.out" 2>&1;then cu_rc=0;else cu_rc=$?;fi
+        rm -f "$WORK/auth-key"
+        cu_state=$(backend)
+        if [ "$cu_state" != Running ];then
+            cu_reason=$(tail -n 1 "$WORK/up.out" | sed 's/tskey-[A-Za-z0-9_-]*/<key>/g;s#https://[^ ]*#<url>#g' | cut -c1-160)
+            log "auth key enrollment failed ($cu_rc): $cu_state${cu_reason:+: $cu_reason}"
+            return 1
+        fi
     else
         log 'Open the browser login URL below and approve the node/tag.'
         if ts up "$@" "--timeout=${AUTH_TIMEOUT}s";then cu_rc=0;else cu_rc=$?;fi

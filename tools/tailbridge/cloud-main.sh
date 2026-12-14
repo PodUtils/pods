@@ -22,6 +22,10 @@ main(){
     case $AUTH_TIMEOUT in ''|*[!0-9]*) die 'invalid auth timeout';; esac
     [ "$AUTH_TIMEOUT" -ge 1 ] && [ "$AUTH_TIMEOUT" -le 3600 ] || die 'auth timeout must be 1..3600'
     case $FORCE_LATEST:$OFFLINE:$REFRESH_SUMS in 1:1:*|*:1:1) die 'latest/checksum refresh requires online mode';; esac
+    if [ -n "$AUTH_KEY_FILE" ];then
+        case $COMMAND in install|up) :;; *) die '--auth-key-file applies only to install and up';; esac
+        [ "$NO_LOGIN" -eq 0 ] || die 'choose --no-login or --auth-key-file'
+    fi
     [ "$FORCE_LATEST" -ne 1 ] || [ -z "$LOCK_SHA" ] || die '--latest conflicts with an external bundle lock pin'
     [ "$REFRESH_SUMS" -ne 1 ] || [ -z "$LOCK_SHA" ] || die '--refresh-checksums conflicts with an external lock pin'
     if [ "$FORCE_LATEST" -eq 1 ];then

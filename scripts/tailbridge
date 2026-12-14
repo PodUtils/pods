@@ -112,7 +112,9 @@ sh "$TAILBRIDGE" cloud --prefix "$NODE_PREFIX" --ephemeral
 sh "$TAILBRIDGE" cloud status --prefix "$NODE_PREFIX"
 ```
 
-The installed `$NODE_PREFIX/bridge.sh` selects its own
+For key enrollment, add `--auth-key-file FILE` to the install command or
+to `cloud up`. If the proxy passes only WebSocket upgrades, add
+`--derp-ws-stock`. The installed `$NODE_PREFIX/bridge.sh` selects its own
 node.
 
 Use `--persistent-identity` for enrollment that survives a restart.
@@ -251,9 +253,25 @@ can restart it. After a restart, enroll an ephemeral node again.
 `--no-login` installs and starts the daemon. Use `cloud up` to enroll
 later. Check `cloud status` for `backend=Running`.
 
+For enrollment without a browser, add `--auth-key-file FILE` to the
+install command or to `cloud up`. Do not use it with `--no-login`. The
+key must be pre-authorized and must permit the saved tags. The
+controller copies the key to a private temporary file and gives only
+that file to Tailscale. The key is never in argv or output. The
+controller does not remove FILE; remove it after enrollment. A
+single-use key enrolls an ephemeral node once. After a daemon restart,
+enroll again with a new key.
+
 The installed controller `$NODE_PREFIX/bridge.sh` manages its own node
 when you give no `--prefix`. The wrappers in `$NODE_PREFIX/bin` also
 select the node. `cloud env` prints `PATH` and `TS_SOCKET` for a shell.
+
+Some proxies pass only WebSocket upgrades. Tailscale DERP then fails
+with HTTP 426 on a plain upgrade. Use `--derp-ws-stock` to connect to
+each DERP region, also the regions of Tailscale, over WebSocket. The
+setting is saved with the node and stays through `repair`, `--latest`
+and `--refresh-environment`. `--no-derp-ws-stock` removes it. Use
+`--derp-ws-regions` only for private regions.
 
 `--persistence auto` uses systemd when available. Otherwise it uses the
 detached shell supervisor. The supervisor starts in a new session when
@@ -627,7 +645,7 @@ provider's secret store. A script cannot read a proxy-only secret.
 | GitHub Actions | Workflow setup step or reviewed Tailscale action | Keep the node within the job. Use action cleanup or stop/logout explicitly. Use OIDC or an ephemeral scoped key when supported. |
 | Antigravity remote agent | `.agents/environment.json` or project setup | Use supported terminals or daemon tasks. A fresh shell must reload the private host profile. Do not assume exports survive. |
 | Jules or another service | Provider setup or export interface | Check that the setup runs in a new session. |
-| Sealed command runner (a managed container driven by single commands) | Explicit install command with `--no-login` | The runner can end the session of each command after it returns. The supervisor starts in a new session. |
+| Sealed command runner (a managed container driven by single commands) | Explicit install command with `--no-login` | The runner can end the session of each command after it returns. The supervisor starts in a new session. A proxy that passes only WebSocket upgrades needs `--derp-ws-stock`. Enroll with `--auth-key-file`. |
 | Other Linux VM/container | Explicit setup command | Run the installed controller at each supported start. Check uid, private storage, egress and process lifetime. |
 
 Use `host setup` in a start hook to load client settings or enroll a private node.
@@ -924,7 +942,7 @@ binaries and state. Neither uses `pods.lock`.
 | Disabled hook | `BRIDGE_MODE=off` with `host up`. |
 | Own userspace tailnet | `host install` and selected private socket; stock fallback below. |
 | Platform-owned VPN | `host setup --transport platform`; starts no daemon. |
-| Ephemeral auth-key enrollment | Setup `--auth-key-file`, or `BRIDGE_TS_AUTHKEY` secret. |
+| Ephemeral auth-key enrollment | Setup or cloud `--auth-key-file`, or `BRIDGE_TS_AUTHKEY` secret. |
 | Browser approval without API key | `cloud --ephemeral`, or persistent enrollment. |
 | Scoped tag and session hostname | `--tag` for key enrollment; cloud `--tags` and explicit `--hostname`. |
 | Control protocol on port 443 | Managed and stock daemon `TS_FORCE_NOISE_443=true`. |
@@ -1039,7 +1057,8 @@ Sealed rootless containers can give a process an empty supplementary
 group list while the account database lists groups. A rootless daemon
 cannot change its groups. The node's `id` helper reports the groups of
 the daemon process to Tailscale SSH, so a login as the daemon's account
-succeeds.
+succeeds. `--derp-ws-stock` selects DERP over WebSocket for each region.
+Cloud `--auth-key-file` enrolls a node with a pre-authorized key.
 
 For the selected SSH relay origin, a daemon with `daemon-relay-mint-v1`
 manages relay access and renewal. Other relay selections and older
@@ -2294,6 +2313,8 @@ REFRESH_ENV=0
 OPT_WS=
 OPT_REGION=
 OPT_FALLBACK=
+OPT_DERP_WS_STOCK=
+AUTH_KEY_FILE=
 OPT_CONTROL_RELAY=
 OPT_EPHEMERAL=
 OPT_HTTP_PROXY_LISTEN=
@@ -2349,6 +2370,7 @@ Commands: install (default), prepare, plan, repair, start, stop, up,
   --exit-node / --no-exit-node     default false (advertisement only)
   --derp-ws-regions IDS --prefer-derp-region ID
   --derp-ws-fallback off|on|auto
+  --derp-ws-stock / --no-derp-ws-stock   all DERP regions over WebSocket (saved)
   --control-relay HTTPS_URL  opt-in WebSocket/TCP relay for Tailscale transport
   --no-control-relay         remove that saved transport selection
   --ephemeral               memory-only node identity; auto-remove on shutdown
@@ -2358,6 +2380,7 @@ Commands: install (default), prepare, plan, repair, start, stop, up,
   --no-http-proxy / --no-socks5   disable a saved local listener
   --refresh-environment      recapture proxy/CA variables for daemon persistence
   --no-login                install/start only; no browser enrollment request
+  --auth-key-file FILE       install/up: enroll with a pre-authorized key, no browser
   --auth-timeout SECONDS     default 90; pending approval exits 2
   --require-signature        require an existing cosign verifier
   --hash-backend auto|awk    auto: native SHA-256 or portable POSIX awk fallback
@@ -2400,6 +2423,9 @@ while [ "$#" -gt 0 ]; do
         --derp-ws-regions) needarg "$@";OPT_WS=$2;shift 2;;
         --prefer-derp-region) needarg "$@";OPT_REGION=$2;shift 2;;
         --derp-ws-fallback) needarg "$@";OPT_FALLBACK=$2;shift 2;;
+        --derp-ws-stock) OPT_DERP_WS_STOCK=true;shift;;
+        --no-derp-ws-stock) OPT_DERP_WS_STOCK=false;shift;;
+        --auth-key-file) needarg "$@";AUTH_KEY_FILE=$2;shift 2;;
         --control-relay) needarg "$@";OPT_CONTROL_RELAY=$2;shift 2;;
         --no-control-relay) OPT_CONTROL_RELAY=off;shift;;
         --ephemeral) OPT_EPHEMERAL=true;shift;;
@@ -3134,7 +3160,7 @@ check_listener_config(){
 }
 load_config(){
     HOSTNAME_SAVED=;TAGS=tag:cloud-agents;SSH_ENABLED=true;ACCEPT_DNS=false;EXIT_NODE=false
-    WS_REGIONS=;PREFERRED_REGION=;WS_FALLBACK=off
+    WS_REGIONS=;PREFERRED_REGION=;WS_FALLBACK=off;DERP_WS_STOCK=false
     CONTROL_RELAY=
     EPHEMERAL=false
     HTTP_PROXY_LISTEN=;SOCKS5_LISTEN=
@@ -3155,6 +3181,7 @@ write_config(){
     [ -z "$OPT_WS" ] || WS_REGIONS=$OPT_WS
     [ -z "$OPT_REGION" ] || PREFERRED_REGION=$OPT_REGION
     [ -z "$OPT_FALLBACK" ] || WS_FALLBACK=$OPT_FALLBACK
+    [ -z "$OPT_DERP_WS_STOCK" ] || DERP_WS_STOCK=$OPT_DERP_WS_STOCK
     [ -z "$OPT_EPHEMERAL" ] || EPHEMERAL=$OPT_EPHEMERAL
     case $OPT_CONTROL_RELAY in off) CONTROL_RELAY=;; '') :;; *) CONTROL_RELAY=$OPT_CONTROL_RELAY;; esac
     case $OPT_HTTP_PROXY_LISTEN in off) HTTP_PROXY_LISTEN=;; '') :;; *) HTTP_PROXY_LISTEN=$OPT_HTTP_PROXY_LISTEN;; esac
@@ -3172,15 +3199,19 @@ write_config(){
         printf '%s\n' "$WS_REGIONS" | awk -F, -v v="$PREFERRED_REGION" '{for(i=1;i<=NF;i++)if($i==v&&v~/^[0-9]+$/)ok=1}END{exit !ok}' || die 'preferred region must be in the WebSocket list'
     fi
     case $WS_FALLBACK in off) :;; on|auto) [ -n "$PREFERRED_REGION" ] || die 'DERP fallback needs a private preferred region';; *) die 'invalid fallback';; esac
+    case $DERP_WS_STOCK in true|false) :;; *) die 'invalid stock DERP WebSocket setting';; esac
     {
         wc_value=
-        for wc_key in HOSTNAME_SAVED TAGS SSH_ENABLED ACCEPT_DNS EXIT_NODE WS_REGIONS PREFERRED_REGION WS_FALLBACK CONTROL_RELAY EPHEMERAL HTTP_PROXY_LISTEN SOCKS5_LISTEN;do
+        for wc_key in HOSTNAME_SAVED TAGS SSH_ENABLED ACCEPT_DNS EXIT_NODE WS_REGIONS PREFERRED_REGION WS_FALLBACK DERP_WS_STOCK CONTROL_RELAY EPHEMERAL HTTP_PROXY_LISTEN SOCKS5_LISTEN;do
             eval 'wc_value=${'"$wc_key"'}'
             printf '%s=' "$wc_key";quote "$wc_value";printf '\n'
         done
         printf 'export TS_DERP_WS_REGIONS=';quote "$WS_REGIONS";printf '\n'
         printf 'export TS_PREFER_DERP_REGION=';quote "$PREFERRED_REGION";printf '\n'
         printf 'export TS_DERP_WS_FALLBACK=';quote "$WS_FALLBACK";printf '\n'
+        # A proxy that passes only WebSocket upgrades needs DERP over WebSocket in each region.
+        wc_stock=;[ "$DERP_WS_STOCK" = false ] || wc_stock=true
+        printf 'export TS_DEBUG_DERP_WS_CLIENT=';quote "$wc_stock";printf '\n'
     } > "$WORK/new-config"
     save_environment
 }
@@ -3290,13 +3321,30 @@ TSWRAPPER
 emit_env(){
     printf 'export PATH=';quote "$PREFIX/bin";printf ':"$PATH"\nexport TS_SOCKET=';quote "$PREFIX/run/ts.sock";printf '\n'
 }
+auth_key_copy(){
+    [ -f "$AUTH_KEY_FILE" ] && [ -r "$AUTH_KEY_FILE" ] || die 'auth key file is not a readable file'
+    # The key reaches Tailscale only as a private file. It never enters argv or output.
+    tr -d '\r\n' < "$AUTH_KEY_FILE" > "$WORK/auth-key" || die 'cannot copy the auth key'
+    [ -s "$WORK/auth-key" ] || { rm -f "$WORK/auth-key";die 'auth key file is empty'; }
+}
 configure_up(){
     load_config
     cu_state=$(backend)
     set -- "--hostname=$HOSTNAME_SAVED" "--advertise-tags=$TAGS" "--ssh=$SSH_ENABLED" \
         "--accept-dns=$ACCEPT_DNS" --accept-routes=false --shields-up=false "--advertise-exit-node=$EXIT_NODE"
     if [ "$cu_state" = Running ];then
+        [ -z "$AUTH_KEY_FILE" ] || log 'node is already connected; the auth key was not used'
         ts set "$@" || die 'tailscale set failed'
+    elif [ -n "$AUTH_KEY_FILE" ];then
+        auth_key_copy
+        if ts up "$@" "--auth-key=file:$WORK/auth-key" "--timeout=${AUTH_TIMEOUT}s" > "$WORK/up.out" 2>&1;then cu_rc=0;else cu_rc=$?;fi
+        rm -f "$WORK/auth-key"
+        cu_state=$(backend)
+        if [ "$cu_state" != Running ];then
+            cu_reason=$(tail -n 1 "$WORK/up.out" | sed 's/tskey-[A-Za-z0-9_-]*/<key>/g;s#https://[^ ]*#<url>#g' | cut -c1-160)
+            log "auth key enrollment failed ($cu_rc): $cu_state${cu_reason:+: $cu_reason}"
+            return 1
+        fi
     else
         log 'Open the browser login URL below and approve the node/tag.'
         if ts up "$@" "--timeout=${AUTH_TIMEOUT}s";then cu_rc=0;else cu_rc=$?;fi
@@ -3467,6 +3515,10 @@ main(){
     case $AUTH_TIMEOUT in ''|*[!0-9]*) die 'invalid auth timeout';; esac
     [ "$AUTH_TIMEOUT" -ge 1 ] && [ "$AUTH_TIMEOUT" -le 3600 ] || die 'auth timeout must be 1..3600'
     case $FORCE_LATEST:$OFFLINE:$REFRESH_SUMS in 1:1:*|*:1:1) die 'latest/checksum refresh requires online mode';; esac
+    if [ -n "$AUTH_KEY_FILE" ];then
+        case $COMMAND in install|up) :;; *) die '--auth-key-file applies only to install and up';; esac
+        [ "$NO_LOGIN" -eq 0 ] || die 'choose --no-login or --auth-key-file'
+    fi
     [ "$FORCE_LATEST" -ne 1 ] || [ -z "$LOCK_SHA" ] || die '--latest conflicts with an external bundle lock pin'
     [ "$REFRESH_SUMS" -ne 1 ] || [ -z "$LOCK_SHA" ] || die '--refresh-checksums conflicts with an external lock pin'
     if [ "$FORCE_LATEST" -eq 1 ];then
