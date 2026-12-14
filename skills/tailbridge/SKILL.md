@@ -107,7 +107,9 @@ sh "$TAILBRIDGE" cloud --prefix "$NODE_PREFIX" --ephemeral
 sh "$TAILBRIDGE" cloud status --prefix "$NODE_PREFIX"
 ```
 
-The installed `$NODE_PREFIX/bridge.sh` selects its own
+For key enrollment, add `--auth-key-file FILE` to the install command or
+to `cloud up`. If the proxy passes only WebSocket upgrades, add
+`--derp-ws-stock`. The installed `$NODE_PREFIX/bridge.sh` selects its own
 node.
 
 Use `--persistent-identity` for enrollment that survives a restart.

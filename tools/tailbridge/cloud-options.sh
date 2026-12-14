@@ -32,6 +32,8 @@ REFRESH_ENV=0
 OPT_WS=
 OPT_REGION=
 OPT_FALLBACK=
+OPT_DERP_WS_STOCK=
+AUTH_KEY_FILE=
 OPT_CONTROL_RELAY=
 OPT_EPHEMERAL=
 OPT_HTTP_PROXY_LISTEN=
@@ -87,6 +89,7 @@ Commands: install (default), prepare, plan, repair, start, stop, up,
   --exit-node / --no-exit-node     default false (advertisement only)
   --derp-ws-regions IDS --prefer-derp-region ID
   --derp-ws-fallback off|on|auto
+  --derp-ws-stock / --no-derp-ws-stock   all DERP regions over WebSocket (saved)
   --control-relay HTTPS_URL  opt-in WebSocket/TCP relay for Tailscale transport
   --no-control-relay         remove that saved transport selection
   --ephemeral               memory-only node identity; auto-remove on shutdown
@@ -96,6 +99,7 @@ Commands: install (default), prepare, plan, repair, start, stop, up,
   --no-http-proxy / --no-socks5   disable a saved local listener
   --refresh-environment      recapture proxy/CA variables for daemon persistence
   --no-login                install/start only; no browser enrollment request
+  --auth-key-file FILE       install/up: enroll with a pre-authorized key, no browser
   --auth-timeout SECONDS     default 90; pending approval exits 2
   --require-signature        require an existing cosign verifier
   --hash-backend auto|awk    auto: native SHA-256 or portable POSIX awk fallback
@@ -138,6 +142,9 @@ while [ "$#" -gt 0 ]; do
         --derp-ws-regions) needarg "$@";OPT_WS=$2;shift 2;;
         --prefer-derp-region) needarg "$@";OPT_REGION=$2;shift 2;;
         --derp-ws-fallback) needarg "$@";OPT_FALLBACK=$2;shift 2;;
+        --derp-ws-stock) OPT_DERP_WS_STOCK=true;shift;;
+        --no-derp-ws-stock) OPT_DERP_WS_STOCK=false;shift;;
+        --auth-key-file) needarg "$@";AUTH_KEY_FILE=$2;shift 2;;
         --control-relay) needarg "$@";OPT_CONTROL_RELAY=$2;shift 2;;
         --no-control-relay) OPT_CONTROL_RELAY=off;shift;;
         --ephemeral) OPT_EPHEMERAL=true;shift;;

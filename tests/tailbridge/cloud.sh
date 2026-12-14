@@ -128,6 +128,7 @@ if [ "$kind" = tailscaled ];then
     [ -n "$base" ] || exit 2
     printf '%s\n' "$@" > "$base/daemon-args"
     printf '%s\n' "${HTTPS_PROXY:-}" "${https_proxy:-}" "${HTTP_PROXY:-}" "${http_proxy:-}" "${ALL_PROXY:-}" "${all_proxy:-}" > "$base/daemon-proxies"
+    printf '%s\n' "${TS_DEBUG_DERP_WS_CLIENT:-}" > "$base/daemon-derp-ws"
     [ -f "$base/../state/tailscaled.state" ] || printf '%s\n' persistent-mock-identity > "$base/../state/tailscaled.state"
     count=0;[ ! -f "$base/starts" ] || count=$(cat "$base/starts")
     printf '%s\n' "$((count+1))" > "$base/starts"
@@ -165,6 +166,8 @@ case ${1:-} in
     state=NeedsLogin;[ ! -f "$base/mock-state" ] || state=$(cat "$base/mock-state")
     printf '{"BackendState":"%s","AuthURL":"https://login.invalid/mock"}\n' "$state";;
  up)
+    for arg do case $arg in --auth-key=file:*) cp "${arg#--auth-key=file:}" "$base/seen-key";printf '%s\n' "$@" > "$base/up-argv";; esac;done
+    if [ "${MOCK_KEY_REJECT:-0}" = 1 ];then echo 'backend error: invalid key: tskey-auth-kMOCKSECRET0123456789 not valid' >&2;exit 1;fi
     printf '%s\n' https://login.invalid/mock
     [ "${MOCK_PENDING:-0}" != 1 ] || exit 1
     printf '%s\n' Running > "$base/mock-state";;

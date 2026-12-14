@@ -13,7 +13,7 @@ binaries and state. Neither uses `pods.lock`.
 | Disabled hook | `BRIDGE_MODE=off` with `host up`. |
 | Own userspace tailnet | `host install` and selected private socket; stock fallback below. |
 | Platform-owned VPN | `host setup --transport platform`; starts no daemon. |
-| Ephemeral auth-key enrollment | Setup `--auth-key-file`, or `BRIDGE_TS_AUTHKEY` secret. |
+| Ephemeral auth-key enrollment | Setup or cloud `--auth-key-file`, or `BRIDGE_TS_AUTHKEY` secret. |
 | Browser approval without API key | `cloud --ephemeral`, or persistent enrollment. |
 | Scoped tag and session hostname | `--tag` for key enrollment; cloud `--tags` and explicit `--hostname`. |
 | Control protocol on port 443 | Managed and stock daemon `TS_FORCE_NOISE_443=true`. |
@@ -128,7 +128,8 @@ Sealed rootless containers can give a process an empty supplementary
 group list while the account database lists groups. A rootless daemon
 cannot change its groups. The node's `id` helper reports the groups of
 the daemon process to Tailscale SSH, so a login as the daemon's account
-succeeds.
+succeeds. `--derp-ws-stock` selects DERP over WebSocket for each region.
+Cloud `--auth-key-file` enrolls a node with a pre-authorized key.
 
 For the selected SSH relay origin, a daemon with `daemon-relay-mint-v1`
 manages relay access and renewal. Other relay selections and older
