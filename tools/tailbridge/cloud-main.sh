@@ -73,6 +73,13 @@ main(){
         fi
         return
     fi
+    # The installed controller manages its own node when no prefix is given.
+    if [ -z "$PREFIX" ] && [ "${SELF##*/}" = bridge.sh ];then
+        main_self_dir=$(CDPATH='' cd -P "$(dirname "$SELF")" && pwd) || main_self_dir=
+        if [ -n "$main_self_dir" ] && [ -f "$main_self_dir/installation" ] && [ -f "$main_self_dir/active" ];then
+            PREFIX=$main_self_dir
+        fi
+    fi
     if [ -z "$PREFIX" ];then
         if [ "$UID_NUM" = 0 ];then PREFIX=/opt/cloud-agent-bridge
         else PREFIX=${XDG_DATA_HOME:-$HOME/.local/share}/cloud-agent-bridge;fi

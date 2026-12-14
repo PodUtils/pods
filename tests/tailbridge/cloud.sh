@@ -490,5 +490,6 @@ check control-relay-proxy-isolation-and-cleanup t_control_relay
 . "$KIT/cloud-extra.sh"
 . "$KIT/cloud-listeners.sh"
 . "$KIT/cloud-wrappers.sh"
+. "$KIT/cloud-dot.sh"
 printf '\n%s passed; %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -257,7 +257,13 @@ start_runtime(){
                 if [ -f "$PREFIX/logs/daemon.log" ] && [ "$(wc -c < "$PREFIX/logs/daemon.log")" -gt 4194304 ];then
                     mv -f "$PREFIX/logs/daemon.log" "$PREFIX/logs/daemon.log.1" || die 'log rotation failed'
                 fi
-                nohup sh "$PREFIX/bridge.sh" --prefix "$PREFIX" _daemon </dev/null >> "$PREFIX/logs/daemon.log" 2>&1 &
+                # Some command runners end the session of a command after it returns.
+                # A new session keeps the supervisor alive after that cleanup.
+                if command -v setsid >/dev/null 2>&1;then
+                    nohup setsid sh "$PREFIX/bridge.sh" --prefix "$PREFIX" _daemon </dev/null >> "$PREFIX/logs/daemon.log" 2>&1 &
+                else
+                    nohup sh "$PREFIX/bridge.sh" --prefix "$PREFIX" _daemon </dev/null >> "$PREFIX/logs/daemon.log" 2>&1 &
+                fi
                 st_owner=$(identity "$!" 2>/dev/null || :)
             fi;;
     esac
@@ -274,7 +280,7 @@ start_runtime(){
                 daemon) st_error='tailscaled exited twice before readiness';break;;
                 supervisor) st_error='supervisor exited before readiness';break;;
             esac
-            if [ "$SERVICE_MODE" = process ] && ! alive "$st_owner";then
+            if [ "$SERVICE_MODE" = process ] && ! alive "$st_owner" && ! daemon_running;then
                 st_error='supervisor exited before readiness';break
             fi
         fi

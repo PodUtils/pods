@@ -107,6 +107,9 @@ sh "$TAILBRIDGE" cloud --prefix "$NODE_PREFIX" --ephemeral
 sh "$TAILBRIDGE" cloud status --prefix "$NODE_PREFIX"
 ```
 
+The installed `$NODE_PREFIX/bridge.sh` selects its own
+node.
+
 Use `--persistent-identity` for enrollment that survives a restart.
 Ephemeral nodes need a new login after a restart. Exit 2 can mean that
 approval is pending or the node is disconnected. Check the node status
